@@ -1,0 +1,1484 @@
+class_name KitchenArenaView
+extends Control
+
+signal speed_changed(multiplier: float)
+signal bgm_toggle_requested()
+signal sfx_toggle_requested()
+
+const SPEED_OPTIONS: Array[float] = [1.0, 2.0]
+const STATUS_KEYS: Array[String] = ["heat", "sweet", "spice", "luck", "chill", "gold"]
+
+var catalog: ItemCatalog = null
+var audio: AudioManagerV2 = null
+var chef_def: V2Types.ChefDef = null
+var customer_def: V2Types.CustomerDef = null
+var stage_num: int = 1
+var hearts_left: int = V2Types.MAX_HEARTS
+var max_hearts: int = V2Types.MAX_HEARTS
+var battle_active: bool = false
+var speed_index: int = 0
+var speed_multiplier: float = 1.0
+var _bgm_muted: bool = false
+var _sfx_muted: bool = false
+var _customer_warn_played: bool = false
+
+# Live mirrored battle stats (smoothly interpolated for juicy bar response)
+var _elapsed: float = 0.0
+var _frenzy_active: bool = false
+var _frenzy_mult: float = 1.0
+
+var _chef_max_hp: float = 100.0
+var _chef_hp: float = 100.0
+var _disp_chef_hp: float = 100.0
+var _chef_shield: float = 0.0
+
+var _max_stamina: float = 6.0
+var _stamina: float = 4.5
+var _disp_stamina: float = 4.5
+var _stamina_flash: float = 0.0
+
+var _customer_target: float = 280.0
+var _customer_hunger: float = 0.0
+var _disp_hunger: float = 0.0
+var _customer_shield: float = 0.0
+var _prev_customer_shield: float = 0.0
+var _cust_shield_break_flash: float = 0.0
+var _customer_atk_ratio: float = 0.0
+
+var _status_values: Dictionary = {
+	"heat": 0,
+	"sweet": 0,
+	"spice": 0,
+	"luck": 0,
+	"chill": 0,
+	"gold": 0,
+}
+var _status_pops: Dictionary = {
+	"heat": 0.0,
+	"sweet": 0.0,
+	"spice": 0.0,
+	"luck": 0.0,
+	"chill": 0.0,
+	"gold": 0.0,
+}
+
+var _combo_count: int = 0
+var _combo_pop: float = 0.0
+var _total_crits: int = 0
+var _ticker_text: String = "备战就绪 · 点击下方「开餐！」开始实时厨房对战"
+
+# Character animation & screen shake states
+var _anim_time: float = 0.0
+var _shake_mag: float = 0.0
+var _shake_offset: Vector2 = Vector2.ZERO
+
+var _chef_lunge: float = 0.0
+var _chef_hit_flash: float = 0.0
+var _chef_squash: float = 0.0
+var _chef_shield_pulse: float = 0.0
+
+var _cust_hit_flash: float = 0.0
+var _cust_squash: float = 0.0
+var _cust_lunge: float = 0.0
+var _cust_knockback: float = 0.0
+
+var _banner_text: String = ""
+var _banner_col: Color = UiThemeV2.COL_CRIT_GOLD
+var _banner_timer: float = 0.0
+
+# VFX pools
+var _projectiles: Array[Dictionary] = []
+var _particles: Array[Dictionary] = []
+var _rings: Array[Dictionary] = []
+var _floaters: Array[Dictionary] = []
+
+# Child nodes
+var _bg_tex: Texture2D = null
+var _cust_sprite: TextureRect = null
+var _cust_shader_mat: ShaderMaterial = null
+var _bgm_btn: Button = null
+var _sfx_btn: Button = null
+var _speed_btn: Button = null
+var _vfx_layer: Control = null
+
+
+func _ready() -> void:
+	clip_contents = false
+	theme = UiThemeV2.get_theme()
+	_bg_tex = UiThemeV2.load_texture_cached("res://assets/sprites/bg_kitchen.png")
+
+	# Customer TextureRect with silhouette white hit-flash shader
+	_cust_sprite = TextureRect.new()
+	_cust_sprite.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_cust_sprite.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_cust_sprite.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cust_sprite.z_index = 4
+	var sh := Shader.new()
+	sh.code = """
+shader_type canvas_item;
+uniform float flash : hint_range(0.0, 1.0) = 0.0;
+uniform vec4 flash_color : source_color = vec4(1.0, 0.98, 0.92, 1.0);
+void fragment() {
+	vec4 c = texture(TEXTURE, UV) * COLOR;
+	c.rgb = mix(c.rgb, flash_color.rgb, flash);
+	COLOR = c;
+}
+"""
+	_cust_shader_mat = ShaderMaterial.new()
+	_cust_shader_mat.shader = sh
+	_cust_shader_mat.set_shader_parameter("flash", 0.0)
+	_cust_sprite.material = _cust_shader_mat
+	add_child(_cust_sprite)
+
+	# Independent Top-Bar BGM & SFX Toggle Buttons
+	_bgm_btn = Button.new()
+	_bgm_btn.z_index = 10
+	_bgm_btn.focus_mode = Control.FOCUS_NONE
+	_bgm_btn.tooltip_text = "切换背景音乐开关"
+	_bgm_btn.pressed.connect(_on_bgm_btn_pressed)
+	_bgm_btn.draw.connect(_draw_bgm_btn_content)
+	add_child(_bgm_btn)
+
+	_sfx_btn = Button.new()
+	_sfx_btn.z_index = 10
+	_sfx_btn.focus_mode = Control.FOCUS_NONE
+	_sfx_btn.tooltip_text = "切换交互与战斗音效开关"
+	_sfx_btn.pressed.connect(_on_sfx_btn_pressed)
+	_sfx_btn.draw.connect(_draw_sfx_btn_content)
+	add_child(_sfx_btn)
+	_refresh_audio_buttons()
+
+	# Interactive 1x / 2x Speed Toggle Button
+	_speed_btn = Button.new()
+	_speed_btn.z_index = 10
+	_speed_btn.focus_mode = Control.FOCUS_NONE
+	_speed_btn.add_theme_font_size_override("font_size", 15)
+	_speed_btn.pressed.connect(_on_speed_btn_pressed)
+	add_child(_speed_btn)
+	_refresh_speed_button()
+
+	# Unclipped Top VFX Layer for cross-screen food projectiles, trails, impacts & damage numbers
+	_vfx_layer = Control.new()
+	_vfx_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_vfx_layer.clip_contents = false
+	_vfx_layer.z_index = 25
+	_vfx_layer.draw.connect(_draw_vfx_overlay)
+	add_child(_vfx_layer)
+
+	_layout_children()
+	queue_redraw()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_RESIZED:
+		_layout_children()
+		queue_redraw()
+
+
+func _layout_children() -> void:
+	var w: float = maxf(360.0, size.x)
+	var h: float = maxf(380.0, size.y)
+	if _bgm_btn != null:
+		_bgm_btn.position = Vector2(w - 252.0, 10.0)
+		_bgm_btn.size = Vector2(72.0, 40.0)
+	if _sfx_btn != null:
+		_sfx_btn.position = Vector2(w - 174.0, 10.0)
+		_sfx_btn.size = Vector2(72.0, 40.0)
+	if _speed_btn != null:
+		_speed_btn.position = Vector2(w - 96.0, 10.0)
+		_speed_btn.size = Vector2(84.0, 40.0)
+	if _vfx_layer != null:
+		_vfx_layer.position = Vector2.ZERO
+		_vfx_layer.size = Vector2(w, h)
+	if _cust_sprite != null:
+		var sprite_sz: float = clampf(h * 0.30, 118.0, 150.0)
+		_cust_sprite.size = Vector2(sprite_sz, sprite_sz)
+		_cust_sprite.pivot_offset = Vector2(sprite_sz * 0.5, sprite_sz * 0.82)
+		_update_customer_sprite_transform()
+
+
+func set_audio_manager(p_audio: AudioManagerV2) -> void:
+	audio = p_audio
+	if audio != null:
+		set_audio_states(audio.bgm_muted, audio.sfx_muted)
+
+
+func set_audio_states(bgm_muted: bool, sfx_muted: bool) -> void:
+	_bgm_muted = bgm_muted
+	_sfx_muted = sfx_muted
+	_refresh_audio_buttons()
+
+
+func setup_preview(
+	p_catalog: ItemCatalog,
+	p_chef: V2Types.ChefDef,
+	p_customer: V2Types.CustomerDef,
+	p_stage: int,
+	p_hearts: int,
+	p_max_hearts: int = V2Types.MAX_HEARTS
+) -> void:
+	catalog = p_catalog
+	chef_def = p_chef
+	customer_def = p_customer
+	stage_num = maxi(1, p_stage)
+	hearts_left = clampi(p_hearts, 0, p_max_hearts)
+	max_hearts = maxi(1, p_max_hearts)
+	battle_active = false
+
+	_elapsed = 0.0
+	_frenzy_active = false
+	_frenzy_mult = 1.0
+	_chef_max_hp = 95.0 + float(stage_num - 1) * 12.0
+	_chef_hp = _chef_max_hp
+	_disp_chef_hp = _chef_max_hp
+	_chef_shield = 0.0
+	_max_stamina = 6.0
+	_stamina = 4.5
+	_disp_stamina = 4.5
+	_stamina_flash = 0.0
+
+	_customer_target = customer_def.target_hunger if customer_def != null else 280.0
+	_customer_hunger = 0.0
+	_disp_hunger = 0.0
+	_customer_shield = 0.0
+	_prev_customer_shield = 0.0
+	_cust_shield_break_flash = 0.0
+	_customer_atk_ratio = 0.0
+	_customer_warn_played = false
+
+	for k: String in STATUS_KEYS:
+		_status_values[k] = 0
+		_status_pops[k] = 0.0
+
+	_combo_count = 0
+	_combo_pop = 0.0
+	_total_crits = 0
+	_banner_timer = 0.0
+	_ticker_text = _build_prep_ticker()
+
+	_projectiles.clear()
+	_particles.clear()
+	_rings.clear()
+	_floaters.clear()
+
+	if _cust_sprite != null and customer_def != null:
+		_cust_sprite.texture = UiThemeV2.load_texture_cached(customer_def.sprite_path)
+		_cust_sprite.modulate = Color.WHITE
+	if _cust_shader_mat != null:
+		_cust_shader_mat.set_shader_parameter("flash", 0.0)
+
+	_layout_children()
+	queue_redraw()
+	if _vfx_layer != null:
+		_vfx_layer.queue_redraw()
+
+
+func start_battle_view(sim: BattleSim) -> void:
+	battle_active = true
+	_prev_customer_shield = 0.0
+	_cust_shield_break_flash = 0.0
+	_customer_warn_played = false
+	_projectiles.clear()
+	_particles.clear()
+	_rings.clear()
+	_floaters.clear()
+	_combo_count = 0
+	_combo_pop = 0.0
+	_total_crits = 0
+	_banner_text = "开餐！美食攻势启动！"
+	_banner_col = UiThemeV2.COL_CRIT_GOLD
+	_banner_timer = 1.25
+	if sim != null:
+		sync_from_sim(sim)
+		_disp_chef_hp = sim.chef_hp
+		_disp_hunger = sim.customer_hunger
+		_disp_stamina = sim.stamina
+	_ticker_text = "厨房开火！实时自走棋对战进行中"
+	queue_redraw()
+
+
+func sync_from_sim(sim: BattleSim) -> void:
+	if sim == null:
+		return
+	_elapsed = sim.elapsed
+	_frenzy_active = sim.frenzy_active
+	_frenzy_mult = sim.get_frenzy_mult()
+	_chef_max_hp = maxf(1.0, sim.chef_max_hp)
+	_chef_hp = sim.chef_hp
+	_chef_shield = sim.chef_shield
+	_max_stamina = maxf(1.0, sim.max_stamina)
+	_stamina = sim.stamina
+	_customer_target = maxf(1.0, sim.customer_target)
+	_customer_hunger = sim.customer_hunger
+	if battle_active and _prev_customer_shield > 0.5 and sim.customer_shield <= 0.5:
+		_cust_shield_break_flash = 1.0
+		var cust_pos: Vector2 = _get_customer_anchor_local()
+		_spawn_ring(cust_pos, Color(0.42, 0.85, 1.0, 1.0), 22.0, 96.0, 0.32)
+		_spawn_burst(cust_pos, Color(0.55, 0.90, 1.0, 1.0), 14, 210.0)
+		_spawn_floater(cust_pos + Vector2(0.0, -56.0), "破盾!", Color(0.45, 0.90, 1.0, 1.0), 30, true)
+		_ticker_text = "挑剔盾已击破! 美食伤害直接狂涨饱食度!"
+		if audio != null:
+			audio.play_shield_break()
+	_customer_shield = sim.customer_shield
+	_prev_customer_shield = sim.customer_shield
+	_customer_atk_ratio = sim.get_customer_atk_ratio()
+	if battle_active and _customer_atk_ratio >= 0.78 and not _customer_warn_played:
+		_customer_warn_played = true
+		if audio != null:
+			audio.play_customer_warn()
+	elif _customer_atk_ratio < 0.35:
+		_customer_warn_played = false
+	_total_crits = sim.total_crits
+
+	if sim.combo_count > _combo_count:
+		_combo_count = sim.combo_count
+		_combo_pop = 1.0
+
+	_update_status_value("heat", sim.heat_stacks)
+	_update_status_value("sweet", sim.sweet_stacks)
+	_update_status_value("spice", sim.spice_stacks)
+	_update_status_value("luck", sim.luck_stacks)
+	_update_status_value("chill", sim.chill_stacks)
+	_update_status_value("gold", sim.gold_earned)
+	queue_redraw()
+
+
+func _update_status_value(key: String, new_val: int) -> void:
+	var old_val: int = int(_status_values.get(key, 0))
+	if new_val > old_val:
+		_status_pops[key] = 1.0
+	_status_values[key] = new_val
+
+
+func handle_battle_events(events: Array[V2Types.BattleEvent], tile_pos_by_uid: Dictionary) -> void:
+	var chef_pos: Vector2 = _get_chef_anchor_local()
+	var cust_pos: Vector2 = _get_customer_anchor_local()
+
+	for ev: V2Types.BattleEvent in events:
+		match ev.kind:
+			"dish_trigger":
+				var start_local: Vector2 = chef_pos + Vector2(36.0, -8.0)
+				if tile_pos_by_uid.has(ev.source_uid):
+					var gpos: Vector2 = tile_pos_by_uid[ev.source_uid] as Vector2
+					start_local = gpos - global_position
+				_chef_lunge = 1.0
+				_spawn_food_projectile(start_local, cust_pos, ev.dish_id, ev.damage, ev.is_crit, false, "")
+				if ev.shield > 0.5:
+					_chef_shield_pulse = 1.0
+					_spawn_floater(chef_pos + Vector2(0.0, -48.0), "+%d 护盾" % int(roundf(ev.shield)), UiThemeV2.COL_SHIELD, 19, false)
+				if ev.heal > 0.5:
+					_spawn_floater(chef_pos + Vector2(-24.0, -64.0), "+%d 口碑" % int(roundf(ev.heal)), UiThemeV2.COL_SUCCESS, 19, false)
+				if ev.gold > 0:
+					_spawn_floater(chef_pos + Vector2(28.0, -64.0), "+%d 金" % ev.gold, UiThemeV2.COL_STATUS_GOLD, 20, false)
+					_spawn_burst(chef_pos + Vector2(20.0, -24.0), UiThemeV2.COL_STATUS_GOLD, 7, 110.0)
+					if audio != null:
+						audio.play_coin()
+			"chef_passive":
+				_chef_lunge = 1.0
+				_spawn_food_projectile(chef_pos + Vector2(40.0, -18.0), cust_pos, ev.dish_id, ev.damage, true, true, ev.note)
+				_ticker_text = "%s 造成 %d 美味冲击!" % [ev.note, int(roundf(ev.damage))]
+			"spice_tick":
+				_apply_customer_hit(ev.damage, false, true, "辛香灼烧")
+				_ticker_text = "辛香灼烧触发! 食客饱食度 +%d" % int(roundf(ev.damage))
+			"stamina_stall":
+				if _stamina_flash <= 0.12 and audio != null:
+					audio.play_error()
+				_stamina_flash = 1.0
+				_ticker_text = "火候暂时不足! 等待自然回能或回火候料理"
+			"customer_attack":
+				_cust_lunge = 1.0
+				_spawn_enemy_projectile(cust_pos + Vector2(-42.0, -10.0), chef_pos, ev.damage, ev.status_delta)
+				if ev.shield > 0.5:
+					_spawn_floater(cust_pos + Vector2(0.0, -70.0), "+%d 挑剔盾" % int(roundf(ev.shield)), UiThemeV2.COL_SHIELD, 18, false)
+				if ev.damage <= 0.5:
+					_ticker_text = "食客挑食催单! 护盾完美格挡!"
+				else:
+					_ticker_text = "食客挑食催单! 扣除 %d 口碑" % int(roundf(ev.damage))
+			"frenzy_start":
+				_banner_text = "狂热加时! 全场加速加伤!"
+				_banner_col = UiThemeV2.COL_CRIT_RED
+				_banner_timer = 2.0
+				_add_shake(8.5)
+				_ticker_text = ev.note
+				if audio != null:
+					audio.play_fusion_link()
+			"victory":
+				battle_active = false
+				_banner_text = "食客幸福爆表 · 胜利!"
+				_banner_col = UiThemeV2.COL_CRIT_GOLD
+				_banner_timer = 3.2
+				_add_shake(7.0)
+				_spawn_burst(cust_pos, UiThemeV2.COL_CRIT_GOLD, 24, 240.0)
+				_spawn_burst(cust_pos, UiThemeV2.COL_DESSERT, 14, 190.0)
+				_ticker_text = "大胜利! 最高连击 %d · 暴击 %d 次" % [_combo_count, _total_crits]
+				if audio != null:
+					audio.play_victory()
+			"defeat":
+				battle_active = false
+				_banner_text = "口碑耗尽 · 扣 1 颗红心"
+				_banner_col = UiThemeV2.COL_DANGER
+				_banner_timer = 3.2
+				_add_shake(10.0)
+				_ticker_text = "本轮失利，调整便当阵型后再次挑战!"
+				if audio != null:
+					audio.play_defeat()
+
+
+func get_speed_multiplier() -> float:
+	return speed_multiplier
+
+
+func set_speed_multiplier(mult: float) -> void:
+	speed_index = 1 if mult >= 1.5 else 0
+	speed_multiplier = SPEED_OPTIONS[speed_index]
+	_refresh_speed_button()
+
+
+func _on_speed_btn_pressed() -> void:
+	speed_index = (speed_index + 1) % SPEED_OPTIONS.size()
+	speed_multiplier = SPEED_OPTIONS[speed_index]
+	_refresh_speed_button()
+	speed_changed.emit(speed_multiplier)
+
+
+func _on_bgm_btn_pressed() -> void:
+	bgm_toggle_requested.emit()
+
+
+func _on_sfx_btn_pressed() -> void:
+	sfx_toggle_requested.emit()
+
+
+func _refresh_audio_buttons() -> void:
+	if _bgm_btn != null:
+		_bgm_btn.text = ""
+		if _bgm_muted:
+			UiThemeV2.style_action_button(_bgm_btn, Color(0.90, 0.85, 0.79, 0.96), Color(0.93, 0.89, 0.84, 1.0), UiThemeV2.COCOA_SOFT)
+		else:
+			UiThemeV2.style_action_button(_bgm_btn, UiThemeV2.CREAM_CARD, Color(1.0, 0.98, 0.94, 1.0), UiThemeV2.COCOA_DARK)
+		_bgm_btn.queue_redraw()
+	if _sfx_btn != null:
+		_sfx_btn.text = ""
+		if _sfx_muted:
+			UiThemeV2.style_action_button(_sfx_btn, Color(0.90, 0.85, 0.79, 0.96), Color(0.93, 0.89, 0.84, 1.0), UiThemeV2.COCOA_SOFT)
+		else:
+			UiThemeV2.style_action_button(_sfx_btn, UiThemeV2.CREAM_CARD, Color(1.0, 0.98, 0.94, 1.0), UiThemeV2.COCOA_DARK)
+		_sfx_btn.queue_redraw()
+
+
+func _draw_bgm_btn_content() -> void:
+	if _bgm_btn == null:
+		return
+	var f_bold: Font = UiThemeV2.get_font_bold()
+	var sz: Vector2 = _bgm_btn.size
+	var icon_col: Color = UiThemeV2.COL_BAKERY if not _bgm_muted else UiThemeV2.COCOA_SOFT
+	var txt_col: Color = UiThemeV2.COCOA_DARK if not _bgm_muted else UiThemeV2.COCOA_SOFT
+	UiThemeV2.draw_music_icon(_bgm_btn, Vector2(18.0, sz.y * 0.5), 8.2, icon_col, _bgm_muted)
+	_bgm_btn.draw_string(
+		f_bold,
+		Vector2(30.0, sz.y * 0.5 + 5.5),
+		"音乐",
+		HORIZONTAL_ALIGNMENT_LEFT,
+		sz.x - 34.0,
+		14,
+		txt_col
+	)
+
+
+func _draw_sfx_btn_content() -> void:
+	if _sfx_btn == null:
+		return
+	var f_bold: Font = UiThemeV2.get_font_bold()
+	var sz: Vector2 = _sfx_btn.size
+	var icon_col: Color = UiThemeV2.COL_SUCCESS if not _sfx_muted else UiThemeV2.COCOA_SOFT
+	var txt_col: Color = UiThemeV2.COCOA_DARK if not _sfx_muted else UiThemeV2.COCOA_SOFT
+	UiThemeV2.draw_speaker_icon(_sfx_btn, Vector2(18.0, sz.y * 0.5), 8.2, icon_col, _sfx_muted)
+	_sfx_btn.draw_string(
+		f_bold,
+		Vector2(30.0, sz.y * 0.5 + 5.5),
+		"音效",
+		HORIZONTAL_ALIGNMENT_LEFT,
+		sz.x - 34.0,
+		14,
+		txt_col
+	)
+
+
+func _refresh_speed_button() -> void:
+	if _speed_btn == null:
+		return
+	if speed_multiplier >= 1.5:
+		_speed_btn.text = "2×极速"
+		UiThemeV2.style_action_button(_speed_btn, UiThemeV2.COL_BAKERY, UiThemeV2.COL_BAKERY.lightened(0.10), UiThemeV2.CREAM_BG)
+	else:
+		_speed_btn.text = "1×倍速"
+		UiThemeV2.style_action_button(_speed_btn, UiThemeV2.CREAM_CARD, Color(1.0, 0.98, 0.94, 1.0), UiThemeV2.COCOA_DARK)
+
+
+func _process(delta: float) -> void:
+	var vis_dt: float = delta * (1.35 if speed_multiplier >= 1.5 else 1.0)
+	_anim_time += delta
+
+	# Smoothly catch up displayed bars
+	var bar_lerp: float = minf(1.0, delta * 9.0)
+	_disp_chef_hp = lerpf(_disp_chef_hp, _chef_hp, bar_lerp)
+	_disp_hunger = lerpf(_disp_hunger, _customer_hunger, bar_lerp)
+	_disp_stamina = lerpf(_disp_stamina, _stamina, minf(1.0, delta * 12.0))
+
+	# Decay animations
+	_stamina_flash = maxf(0.0, _stamina_flash - delta * 2.4)
+	_combo_pop = maxf(0.0, _combo_pop - delta * 3.8)
+	_chef_lunge = maxf(0.0, _chef_lunge - delta * 4.5)
+	_chef_hit_flash = maxf(0.0, _chef_hit_flash - delta * 4.0)
+	_chef_squash = maxf(0.0, _chef_squash - delta * 4.5)
+	_chef_shield_pulse = maxf(0.0, _chef_shield_pulse - delta * 3.2)
+
+	_cust_hit_flash = maxf(0.0, _cust_hit_flash - delta * 5.0)
+	_cust_squash = maxf(0.0, _cust_squash - delta * 4.8)
+	_cust_lunge = maxf(0.0, _cust_lunge - delta * 4.2)
+	_cust_knockback = maxf(0.0, _cust_knockback - delta * 5.5)
+	_cust_shield_break_flash = maxf(0.0, _cust_shield_break_flash - delta * 3.2)
+
+	if _banner_timer > 0.0:
+		_banner_timer = maxf(0.0, _banner_timer - delta)
+
+	for k: String in STATUS_KEYS:
+		var pv: float = float(_status_pops.get(k, 0.0))
+		if pv > 0.0:
+			_status_pops[k] = maxf(0.0, pv - delta * 4.2)
+
+	# Damped screen shake
+	if _shake_mag > 0.15:
+		_shake_mag = maxf(0.0, _shake_mag - delta * 34.0)
+		_shake_offset = Vector2(
+			sin(_anim_time * 74.0) * _shake_mag,
+			cos(_anim_time * 88.0) * _shake_mag * 0.72
+		)
+	else:
+		_shake_mag = 0.0
+		_shake_offset = Vector2.ZERO
+
+	_step_vfx(vis_dt)
+	_update_customer_sprite_transform()
+	queue_redraw()
+	if _vfx_layer != null:
+		_vfx_layer.queue_redraw()
+
+
+func _update_customer_sprite_transform() -> void:
+	if _cust_sprite == null:
+		return
+	var anchor: Vector2 = _get_customer_anchor_local()
+	var sz: Vector2 = _cust_sprite.size
+	var breath: float = sin(_anim_time * 3.0) * 3.0
+	var warn_jitter: float = 0.0
+	if battle_active and _customer_atk_ratio >= 0.75:
+		var w_str: float = (_customer_atk_ratio - 0.75) / 0.25
+		warn_jitter = sin(_anim_time * 42.0) * 4.0 * w_str
+	var lunge_x: float = -sin(_cust_lunge * PI) * 28.0
+	var knock_x: float = sin(_cust_knockback * PI) * 14.0
+
+	var pos: Vector2 = anchor - Vector2(sz.x * 0.5, sz.y * 0.56) + Vector2(lunge_x + knock_x + warn_jitter, breath) + _shake_offset
+	_cust_sprite.position = pos
+
+	var sq: float = sin(_cust_squash * PI)
+	var sx: float = 1.0 + sq * 0.22
+	var sy: float = 1.0 - sq * 0.18 + sin(_anim_time * 3.0) * 0.02
+	_cust_sprite.scale = Vector2(sx, sy)
+	if _cust_shader_mat != null:
+		_cust_shader_mat.set_shader_parameter("flash", clampf(_cust_hit_flash, 0.0, 1.0))
+
+
+func _step_vfx(dt: float) -> void:
+	# 1. Projectiles along quadratic Bezier arcs
+	var i: int = _projectiles.size() - 1
+	while i >= 0:
+		var p: Dictionary = _projectiles[i]
+		var dur: float = maxf(0.10, float(p["duration"]))
+		var t: float = float(p["t"]) + dt / dur
+		p["t"] = t
+		var cur_pos: Vector2 = _eval_bezier(
+			p["start"] as Vector2,
+			p["ctrl"] as Vector2,
+			p["target"] as Vector2,
+			minf(1.0, t)
+		)
+		var trail: Array = p["trail"] as Array
+		trail.append(cur_pos)
+		if trail.size() > 9:
+			trail.remove_at(0)
+		p["trail"] = trail
+		p["rot"] = float(p["rot"]) + dt * float(p["spin"])
+
+		if t >= 1.0:
+			var is_enemy: bool = bool(p["is_enemy"])
+			if is_enemy:
+				_apply_chef_hit(float(p["damage"]), int(p["chill"]))
+			else:
+				_apply_customer_hit(float(p["damage"]), bool(p["is_crit"]), false, str(p["note"]))
+			_projectiles.remove_at(i)
+		else:
+			_projectiles[i] = p
+		i -= 1
+
+	# 2. Particles
+	i = _particles.size() - 1
+	while i >= 0:
+		var pt: Dictionary = _particles[i]
+		var life: float = float(pt["life"]) - dt
+		if life <= 0.0:
+			_particles.remove_at(i)
+		else:
+			var vel: Vector2 = pt["vel"] as Vector2
+			vel.y += 420.0 * dt
+			pt["pos"] = (pt["pos"] as Vector2) + vel * dt
+			pt["vel"] = vel
+			pt["life"] = life
+			_particles[i] = pt
+		i -= 1
+
+	# 3. Impact Shockwave Rings
+	i = _rings.size() - 1
+	while i >= 0:
+		var rg: Dictionary = _rings[i]
+		var t: float = float(rg["t"]) + dt / maxf(0.1, float(rg["dur"]))
+		if t >= 1.0:
+			_rings.remove_at(i)
+		else:
+			rg["t"] = t
+			_rings[i] = rg
+		i -= 1
+
+	# 4. Floating Damage / Status Numbers
+	i = _floaters.size() - 1
+	while i >= 0:
+		var fl: Dictionary = _floaters[i]
+		var life: float = float(fl["life"]) - dt
+		if life <= 0.0:
+			_floaters.remove_at(i)
+		else:
+			var vel: Vector2 = fl["vel"] as Vector2
+			vel *= (1.0 - minf(0.9, dt * 2.2))
+			fl["pos"] = (fl["pos"] as Vector2) + vel * dt
+			fl["vel"] = vel
+			fl["life"] = life
+			_floaters[i] = fl
+		i -= 1
+
+
+func _spawn_food_projectile(
+	start_pos: Vector2,
+	target_pos: Vector2,
+	dish_id: String,
+	damage: float,
+	is_crit: bool,
+	is_passive: bool,
+	note: String
+) -> void:
+	var def: V2Types.DishDef = catalog.get_dish(dish_id) if catalog != null else null
+	var tex: Texture2D = null
+	var col: Color = UiThemeV2.COL_BAKERY
+	if def != null:
+		tex = UiThemeV2.load_texture_cached(def.sprite_path)
+		col = UiThemeV2.get_archetype_color(def.archetype)
+	if is_crit:
+		col = UiThemeV2.COL_CRIT_GOLD
+
+	var jitter := Vector2(randf_range(-18.0, 18.0), randf_range(-14.0, 14.0))
+	var end_p: Vector2 = target_pos + jitter
+	var mid: Vector2 = (start_pos + end_p) * 0.5
+	var arc_lift: float = clampf(start_pos.distance_to(end_p) * 0.34, 70.0, 175.0)
+	var ctrl: Vector2 = mid + Vector2(randf_range(-28.0, 28.0), -arc_lift)
+
+	var proj: Dictionary = {
+		"start": start_pos,
+		"ctrl": ctrl,
+		"target": end_p,
+		"t": 0.0,
+		"duration": 0.28 if is_passive else 0.25,
+		"tex": tex,
+		"color": col,
+		"damage": damage,
+		"is_crit": is_crit,
+		"is_enemy": false,
+		"chill": 0,
+		"note": note,
+		"rot": 0.0,
+		"spin": 9.5 if is_crit else 6.8,
+		"radius": 24.0 if is_crit else 19.0,
+		"trail": [start_pos],
+	}
+	_projectiles.append(proj)
+
+
+func _spawn_enemy_projectile(start_pos: Vector2, target_pos: Vector2, damage: float, chill: int) -> void:
+	var mid: Vector2 = (start_pos + target_pos) * 0.5 + Vector2(0.0, -78.0)
+	var col: Color = UiThemeV2.COL_STATUS_CHILL if chill > 0 else UiThemeV2.COL_DANGER
+	var proj: Dictionary = {
+		"start": start_pos,
+		"ctrl": mid,
+		"target": target_pos,
+		"t": 0.0,
+		"duration": 0.30,
+		"tex": null,
+		"color": col,
+		"damage": damage,
+		"is_crit": false,
+		"is_enemy": true,
+		"chill": chill,
+		"note": "",
+		"rot": 0.0,
+		"spin": -11.0,
+		"radius": 18.0,
+		"trail": [start_pos],
+	}
+	_projectiles.append(proj)
+
+
+func _apply_customer_hit(damage: float, is_crit: bool, is_spice: bool, note: String) -> void:
+	var cust_pos: Vector2 = _get_customer_anchor_local()
+	_cust_hit_flash = 1.0 if is_crit else 0.72
+	_cust_squash = 1.0 if is_crit else 0.72
+	_cust_knockback = 1.0 if is_crit else 0.60
+
+	var dmg_int: int = maxi(1, int(roundf(damage)))
+	var offset := Vector2(randf_range(-28.0, 28.0), randf_range(-42.0, -14.0))
+	if is_crit:
+		if audio != null:
+			audio.play_crit_hammer(_combo_count)
+		_add_shake(7.8)
+		_spawn_ring(cust_pos, UiThemeV2.COL_CRIT_GOLD, 18.0, 88.0, 0.30)
+		_spawn_ring(cust_pos, UiThemeV2.COL_CRIT_RED, 10.0, 62.0, 0.22)
+		_spawn_burst(cust_pos, UiThemeV2.COL_CRIT_GOLD, 14, 210.0)
+		_spawn_burst(cust_pos, UiThemeV2.COL_CRIT_RED, 8, 175.0)
+		var txt: String = "暴击 %d!" % dmg_int
+		if not note.is_empty():
+			txt = "%s %d!" % [note, dmg_int]
+		_spawn_floater(cust_pos + offset, txt, UiThemeV2.COL_CRIT_GOLD, 32, true)
+	elif is_spice:
+		if audio != null:
+			audio.play_combo_hit(_combo_count)
+		_spawn_ring(cust_pos, UiThemeV2.COL_STATUS_SPICE, 12.0, 56.0, 0.24)
+		_spawn_burst(cust_pos, UiThemeV2.COL_STATUS_SPICE, 8, 130.0)
+		_spawn_floater(cust_pos + offset, "辛香 %d" % dmg_int, UiThemeV2.COL_STATUS_SPICE, 21, false)
+	else:
+		if audio != null:
+			audio.play_combo_hit(_combo_count)
+		_add_shake(2.6)
+		_spawn_ring(cust_pos, Color(1.0, 0.94, 0.76, 0.9), 10.0, 52.0, 0.20)
+		_spawn_burst(cust_pos, UiThemeV2.COL_HUNGER_HI, 7, 135.0)
+		_spawn_floater(cust_pos + offset, "+%d" % dmg_int, Color(1.0, 0.97, 0.88, 1.0), 22, false)
+
+
+func _apply_chef_hit(damage: float, chill: int) -> void:
+	var chef_pos: Vector2 = _get_chef_anchor_local()
+	_chef_hit_flash = 1.0
+	_chef_squash = 1.0
+	_add_shake(6.2)
+
+	if damage <= 0.5:
+		if audio != null:
+			audio.play_shield_block()
+		_chef_shield_pulse = 1.0
+		_spawn_ring(chef_pos, UiThemeV2.COL_SHIELD, 16.0, 74.0, 0.28)
+		_spawn_burst(chef_pos, UiThemeV2.COL_SHIELD, 10, 150.0)
+		_spawn_floater(chef_pos + Vector2(0.0, -40.0), "护盾格挡!", UiThemeV2.COL_SHIELD, 23, true)
+	else:
+		if audio != null:
+			audio.play_error()
+		_spawn_ring(chef_pos, UiThemeV2.COL_DANGER, 14.0, 68.0, 0.26)
+		_spawn_burst(chef_pos, UiThemeV2.COL_DANGER, 10, 160.0)
+		_spawn_floater(chef_pos + Vector2(0.0, -40.0), "-%d 口碑" % int(roundf(damage)), UiThemeV2.COL_DANGER, 25, true)
+	if chill > 0:
+		_spawn_floater(chef_pos + Vector2(18.0, -68.0), "凉掉 +%d" % chill, UiThemeV2.COL_STATUS_CHILL, 18, false)
+
+
+func _spawn_burst(pos: Vector2, col: Color, count: int, max_speed: float) -> void:
+	for _k: int in range(count):
+		var ang: float = randf_range(0.0, TAU)
+		var spd: float = randf_range(max_speed * 0.35, max_speed)
+		_particles.append({
+			"pos": pos,
+			"vel": Vector2(cos(ang), sin(ang)) * spd + Vector2(0.0, -55.0),
+			"color": col,
+			"size": randf_range(3.5, 7.5),
+			"life": randf_range(0.24, 0.48),
+			"max_life": 0.48,
+			"is_star": (randi() % 3 == 0),
+		})
+
+
+func _spawn_ring(pos: Vector2, col: Color, r_start: float, r_end: float, dur: float) -> void:
+	_rings.append({
+		"pos": pos,
+		"color": col,
+		"r0": r_start,
+		"r1": r_end,
+		"t": 0.0,
+		"dur": dur,
+	})
+
+
+func _spawn_floater(pos: Vector2, text: String, col: Color, font_size: int, is_big: bool) -> void:
+	# Cap simultaneous floaters and fan out overlapping positions so big crits stay crisp & readable
+	if _floaters.size() >= 14:
+		_floaters.remove_at(0)
+	var placed: Vector2 = pos
+	for k: int in range(_floaters.size()):
+		var prev: Dictionary = _floaters[k]
+		var pp: Vector2 = prev["pos"] as Vector2
+		if absf(placed.y - pp.y) < 26.0 and absf(placed.x - pp.x) < 110.0:
+			var side: float = 1.0 if (k % 2 == 0) else -1.0
+			placed.x = clampf(placed.x + side * 44.0, 96.0, maxf(200.0, size.x - 96.0))
+			placed.y += 24.0
+	placed.y = clampf(placed.y, 78.0, maxf(140.0, size.y * 0.52))
+
+	_floaters.append({
+		"pos": placed,
+		"vel": Vector2(randf_range(-24.0, 24.0), -86.0 if is_big else -64.0),
+		"text": text,
+		"color": col,
+		"font_size": font_size,
+		"is_big": is_big,
+		"life": 0.85 if is_big else 0.65,
+		"max_life": 0.85 if is_big else 0.65,
+	})
+
+
+func _add_shake(mag: float) -> void:
+	_shake_mag = minf(13.0, maxf(_shake_mag, mag))
+
+
+static func _eval_bezier(a: Vector2, b: Vector2, c: Vector2, t: float) -> Vector2:
+	var inv: float = 1.0 - t
+	return inv * inv * a + 2.0 * inv * t * b + t * t * c
+
+
+func _get_chef_anchor_local() -> Vector2:
+	return Vector2(size.x * 0.215, size.y * 0.395)
+
+
+func _get_customer_anchor_local() -> Vector2:
+	return Vector2(size.x * 0.775, size.y * 0.385)
+
+
+func _build_prep_ticker() -> String:
+	if customer_def == null:
+		return "备战就绪 · 点击下方「开餐！」开始实时厨房对战"
+	var boss_tag: String = "【BOSS】" if customer_def.is_boss else ""
+	return "%s%s：%s" % [boss_tag, customer_def.display_name, UiThemeV2.strip_emojis(customer_def.boss_skill_desc)]
+
+
+# --- Stage Rendering ---
+
+func _draw() -> void:
+	var w: float = size.x
+	var h: float = size.y
+	if w < 10.0 or h < 10.0:
+		return
+
+	# 1. Warm bakery backdrop + counter shelf
+	_draw_bakery_stage_background(w, h)
+
+	# 2. Top HUD Bar (Stage pill, 5 Hearts, Timer / Frenzy)
+	_draw_top_hud_bar(w)
+
+	# 3. Shaken Stage Content (Chef Fighter, Customer Counter Bars, Center COMBO)
+	draw_set_transform(_shake_offset, 0.0, Vector2.ONE)
+	_draw_chef_side(w, h)
+	_draw_customer_side(w, h)
+	_draw_center_combo(w, h)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+	# 4. Six Status Badges Strip
+	_draw_status_strip(w, h)
+
+	# 5. Bottom Ticker Trim
+	_draw_bottom_ticker(w, h)
+
+
+func _draw_bakery_stage_background(w: float, h: float) -> void:
+	var stage_rect := Rect2(Vector2.ZERO, Vector2(w, h))
+	if _bg_tex != null:
+		var tex_sz: Vector2 = _bg_tex.get_size()
+		var src_h: float = minf(tex_sz.y, tex_sz.x * (h / maxf(1.0, w)))
+		draw_texture_rect_region(_bg_tex, stage_rect, Rect2(Vector2.ZERO, Vector2(tex_sz.x, src_h)))
+	else:
+		draw_rect(stage_rect, UiThemeV2.CREAM_BG, true)
+
+	# Warm bakery sunbeam glow overlay
+	var glow_col: Color = Color(1.0, 0.42, 0.25, 0.14 + 0.06 * sin(_anim_time * 7.0)) if _frenzy_active else Color(1.0, 0.91, 0.72, 0.22)
+	draw_circle(Vector2(w * 0.5, h * 0.28), w * 0.42, glow_col)
+
+	# Cozy wooden bakery counter ledge behind fighters
+	var counter_y: float = h * 0.525
+	var counter_h: float = h * 0.245
+	var counter_rect := Rect2(Vector2(10.0, counter_y), Vector2(w - 20.0, counter_h))
+	UiThemeV2.draw_rounded_box(self, counter_rect, Color(0.957, 0.863, 0.729, 0.92), UiThemeV2.WOOD_DARK, 18.0, 2.5)
+	# Counter wooden tabletop highlight edge
+	var top_lip := Rect2(Vector2(14.0, counter_y + 2.0), Vector2(w - 28.0, 10.0))
+	UiThemeV2.draw_rounded_box(self, top_lip, Color(1.0, 0.945, 0.855, 0.85), Color(0, 0, 0, 0), 6.0, 0.0)
+
+	# Subtle divider border at bottom of arena
+	draw_line(Vector2(0.0, h - 2.0), Vector2(w, h - 2.0), UiThemeV2.WOOD_DARK, 3.0)
+
+
+func _draw_top_hud_bar(w: float) -> void:
+	var f_bold: Font = UiThemeV2.get_font_bold()
+
+	# Stage & Customer Name Pill (left)
+	var st_rect := Rect2(Vector2(12.0, 10.0), Vector2(210.0, 40.0))
+	var is_boss: bool = (customer_def != null and customer_def.is_boss)
+	var st_bg: Color = Color(1.0, 0.918, 0.812, 0.96) if is_boss else Color(1.0, 0.973, 0.925, 0.96)
+	var st_border: Color = UiThemeV2.COL_CRIT_RED if is_boss else UiThemeV2.COCOA_DARK
+	UiThemeV2.draw_rounded_box(self, st_rect, st_bg, st_border, 14.0, 2.2)
+
+	var cust_name: String = customer_def.display_name if customer_def != null else "神秘食客"
+	var stage_label: String = "第%d关·%s" % [stage_num, cust_name]
+	var text_w: float = st_rect.size.x - (56.0 if is_boss else 16.0)
+	draw_string(
+		f_bold,
+		Vector2(st_rect.position.x + 10.0, st_rect.position.y + 26.0),
+		stage_label,
+		HORIZONTAL_ALIGNMENT_LEFT,
+		text_w,
+		15,
+		UiThemeV2.COCOA_DARK
+	)
+	if is_boss:
+		var b_pill := Rect2(Vector2(st_rect.end.x - 46.0, st_rect.position.y + 8.0), Vector2(40.0, 24.0))
+		UiThemeV2.draw_rounded_box(self, b_pill, UiThemeV2.COL_CRIT_RED, UiThemeV2.COCOA_DARK, 8.0, 1.5)
+		draw_string(f_bold, Vector2(b_pill.position.x, b_pill.position.y + 16.5), "BOSS", HORIZONTAL_ALIGNMENT_CENTER, b_pill.size.x, 11, UiThemeV2.CREAM_BG)
+
+	# 5 Hearts Reputation Pill (center-left)
+	var hr_rect := Rect2(Vector2(228.0, 10.0), Vector2(138.0, 40.0))
+	UiThemeV2.draw_rounded_box(self, hr_rect, Color(1.0, 0.973, 0.925, 0.96), UiThemeV2.COCOA_DARK, 14.0, 2.2)
+	var heart_step: float = 24.5
+	var start_hx: float = hr_rect.position.x + 20.0
+	var hy: float = hr_rect.position.y + 21.0
+	for i: int in range(max_hearts):
+		var filled: bool = (i < hearts_left)
+		var h_col: Color = Color(0.92, 0.25, 0.30, 1.0) if filled else Color(0.82, 0.74, 0.66, 0.6)
+		UiThemeV2.draw_heart(self, Vector2(start_hx + float(i) * heart_step, hy), 18.0, h_col, UiThemeV2.COCOA_DARK, filled)
+
+	# Battle Timer / Frenzy Pill (center)
+	var tm_w: float = maxf(68.0, w - 632.0)
+	var tm_rect := Rect2(Vector2(372.0, 10.0), Vector2(tm_w, 40.0))
+	var tm_bg: Color = Color(0.95, 0.28, 0.20, 0.95) if _frenzy_active else Color(1.0, 0.973, 0.925, 0.96)
+	var tm_txt_col: Color = UiThemeV2.CREAM_BG if _frenzy_active else UiThemeV2.COCOA_DARK
+	UiThemeV2.draw_rounded_box(self, tm_rect, tm_bg, UiThemeV2.COCOA_DARK, 14.0, 2.2)
+	var tm_str: String = ("狂热×%.1f" % _frenzy_mult) if _frenzy_active else ("%04.1fs" % _elapsed)
+	draw_string(
+		f_bold,
+		Vector2(tm_rect.position.x, tm_rect.position.y + 26.0),
+		tm_str,
+		HORIZONTAL_ALIGNMENT_CENTER,
+		tm_rect.size.x,
+		15,
+		tm_txt_col
+	)
+
+
+func _draw_chef_side(w: float, h: float) -> void:
+	var f_bold: Font = UiThemeV2.get_font_bold()
+	var anchor: Vector2 = _get_chef_anchor_local()
+	var lunge_x: float = sin(_chef_lunge * PI) * 18.0
+	var bob_y: float = sin(_anim_time * 3.4 + 0.8) * 2.8
+	var sq: float = sin(_chef_squash * PI)
+	var c_pos: Vector2 = anchor + Vector2(lunge_x, bob_y)
+
+	# Grounded shadow on bakery counter
+	var sh_rect := Rect2(Vector2(c_pos.x - 54.0, anchor.y + 52.0), Vector2(108.0, 16.0))
+	UiThemeV2.draw_rounded_box(self, sh_rect, Color(0.35, 0.22, 0.14, 0.22), Color(0, 0, 0, 0), 8.0, 0.0)
+
+	# Chef Storybook Medallion + Chef Hat (custom drawn vector illustration)
+	var chef_id: String = chef_def.id if chef_def != null else "bobo"
+	var chef_col: Color = UiThemeV2.get_chef_color(chef_id)
+	var r: float = 48.0
+
+	draw_set_transform(
+		c_pos - c_pos * Vector2(1.0 + sq * 0.16, 1.0 - sq * 0.14) + _shake_offset,
+		0.0,
+		Vector2(1.0 + sq * 0.16, 1.0 - sq * 0.14)
+	)
+	# Outer medallion glow & frame
+	draw_circle(c_pos, r + 6.0, Color(chef_col.r, chef_col.g, chef_col.b, 0.26))
+	draw_circle(c_pos, r, UiThemeV2.CREAM_CARD)
+	draw_circle(c_pos, r - 5.0, chef_col.lightened(0.55))
+
+	var portrait_tex: Texture2D = UiThemeV2.load_chef_portrait(chef_id)
+	if portrait_tex != null:
+		var p_sz: float = r * 2.02
+		var p_rect := Rect2(c_pos - Vector2(p_sz * 0.5, p_sz * 0.54), Vector2(p_sz, p_sz))
+		draw_texture_rect(portrait_tex, p_rect, false, Color.WHITE)
+		draw_arc(c_pos, r, 0.0, TAU, 36, UiThemeV2.COCOA_DARK, 3.5, true)
+		var emblem_key: String = "heat" if chef_id == "bobo" else ("sweet" if chef_id == "lulu" else "gold")
+		var badge_c := c_pos + Vector2(r * 0.72, r * 0.68)
+		draw_circle(badge_c, 13.0, UiThemeV2.CREAM_BG)
+		draw_arc(badge_c, 13.0, 0.0, TAU, 18, UiThemeV2.COCOA_DARK, 2.2, true)
+		UiThemeV2.draw_status_icon(self, emblem_key, badge_c, 7.5)
+	else:
+		draw_arc(c_pos, r, 0.0, TAU, 36, UiThemeV2.COCOA_DARK, 3.5, true)
+		draw_circle(c_pos + Vector2(0.0, 6.0), 27.0, Color(1.0, 0.90, 0.80, 1.0))
+		draw_arc(c_pos + Vector2(0.0, 6.0), 27.0, 0.0, TAU, 28, UiThemeV2.COCOA_DARK, 2.5, true)
+		draw_circle(c_pos + Vector2(-15.0, 12.0), 5.0, Color(0.98, 0.56, 0.58, 0.65))
+		draw_circle(c_pos + Vector2(15.0, 12.0), 5.0, Color(0.98, 0.56, 0.58, 0.65))
+		draw_circle(c_pos + Vector2(-10.0, 4.0), 3.6, UiThemeV2.COCOA_DARK)
+		draw_circle(c_pos + Vector2(10.0, 4.0), 3.6, UiThemeV2.COCOA_DARK)
+		draw_circle(c_pos + Vector2(-11.0, 2.8), 1.3, Color.WHITE)
+		draw_circle(c_pos + Vector2(9.0, 2.8), 1.3, Color.WHITE)
+		draw_arc(c_pos + Vector2(0.0, 11.0), 6.5, 0.2, PI - 0.2, 12, UiThemeV2.COCOA_DARK, 2.2, true)
+
+		var hat_y: float = c_pos.y - 24.0
+		draw_circle(Vector2(c_pos.x - 16.0, hat_y - 12.0), 15.0, Color.WHITE)
+		draw_circle(Vector2(c_pos.x, hat_y - 18.0), 18.0, Color.WHITE)
+		draw_circle(Vector2(c_pos.x + 16.0, hat_y - 12.0), 15.0, Color.WHITE)
+		var hat_band := Rect2(Vector2(c_pos.x - 24.0, hat_y - 6.0), Vector2(48.0, 14.0))
+		UiThemeV2.draw_rounded_box(self, hat_band, chef_col, UiThemeV2.COCOA_DARK, 5.0, 2.2)
+		draw_arc(Vector2(c_pos.x, hat_y - 18.0), 18.0, PI * 1.05, PI * 1.95, 16, UiThemeV2.COCOA_DARK, 2.2, true)
+		draw_arc(Vector2(c_pos.x - 16.0, hat_y - 12.0), 15.0, PI * 0.72, PI * 1.68, 12, UiThemeV2.COCOA_DARK, 2.2, true)
+		draw_arc(Vector2(c_pos.x + 16.0, hat_y - 12.0), 15.0, -PI * 0.68, PI * 0.28, 12, UiThemeV2.COCOA_DARK, 2.2, true)
+
+		var emblem_key: String = "heat" if chef_id == "bobo" else ("sweet" if chef_id == "lulu" else "gold")
+		UiThemeV2.draw_status_icon(self, emblem_key, Vector2(c_pos.x, hat_y + 1.0), 7.5)
+
+	# Hit flash overlay on Chef
+	if _chef_hit_flash > 0.0:
+		draw_circle(c_pos, r, Color(1.0, 0.28, 0.24, 0.42 * _chef_hit_flash))
+
+	# Shimmering protective Shield Dome when chef_shield > 0
+	if _chef_shield > 0.5:
+		var s_pulse: float = 0.22 + 0.14 * sin(_anim_time * 5.0) + _chef_shield_pulse * 0.25
+		draw_circle(c_pos, r + 9.0, Color(0.294, 0.659, 0.910, s_pulse * 0.45))
+		draw_arc(c_pos, r + 9.0, 0.0, TAU, 36, Color(0.35, 0.78, 1.0, minf(1.0, 0.7 + s_pulse)), 3.2, true)
+
+	# Restore stage shake transform cleanly
+	draw_set_transform(_shake_offset, 0.0, Vector2.ONE)
+
+	# Chef Name Pill
+	var chef_name: String = (chef_def.display_name + " · " + chef_def.title) if chef_def != null else "主厨波波"
+	var name_rect := Rect2(Vector2(24.0, h * 0.542), Vector2(w * 0.39, 24.0))
+	UiThemeV2.draw_rounded_box(self, name_rect, Color(0.294, 0.180, 0.125, 0.88), chef_col, 10.0, 1.8)
+	draw_string(f_bold, Vector2(name_rect.position.x, name_rect.position.y + 17.5), chef_name, HORIZONTAL_ALIGNMENT_CENTER, name_rect.size.x, 14, UiThemeV2.CREAM_BG)
+
+	# Chef Reputation HP Bar + Shield Overlay
+	var bar_x: float = 24.0
+	var bar_w: float = w * 0.39
+	var hp_rect := Rect2(Vector2(bar_x, h * 0.605), Vector2(bar_w, 28.0))
+	UiThemeV2.draw_rounded_box(self, hp_rect, Color(0.26, 0.16, 0.12, 0.85), UiThemeV2.COCOA_DARK, 11.0, 2.2)
+
+	var disp_ratio: float = clampf(_disp_chef_hp / maxf(1.0, _chef_max_hp), 0.0, 1.0)
+	var true_ratio: float = clampf(_chef_hp / maxf(1.0, _chef_max_hp), 0.0, 1.0)
+	var inner_w: float = hp_rect.size.x - 6.0
+	if disp_ratio > 0.005:
+		var lag_r := Rect2(hp_rect.position + Vector2(3.0, 3.0), Vector2(inner_w * disp_ratio, hp_rect.size.y - 6.0))
+		UiThemeV2.draw_rounded_box(self, lag_r, Color(1.0, 0.88, 0.78, 0.85), Color(0, 0, 0, 0), 8.0, 0.0)
+	if true_ratio > 0.005:
+		var fill_r := Rect2(hp_rect.position + Vector2(3.0, 3.0), Vector2(inner_w * true_ratio, hp_rect.size.y - 6.0))
+		UiThemeV2.draw_rounded_box(self, fill_r, UiThemeV2.COL_HP_BAR, Color(0, 0, 0, 0), 8.0, 0.0)
+		var hi_r := Rect2(fill_r.position + Vector2(4.0, 2.0), Vector2(maxf(0.0, fill_r.size.x - 8.0), 6.0))
+		draw_rect(hi_r, Color(1.0, 0.78, 0.74, 0.45), true)
+
+	# Shield overlay stripe & numeric badge
+	if _chef_shield > 0.5:
+		var sh_ratio: float = clampf(_chef_shield / maxf(1.0, _chef_max_hp), 0.04, 1.0)
+		var sh_bar := Rect2(Vector2(hp_rect.position.x + 3.0, hp_rect.end.y - 8.0), Vector2(inner_w * sh_ratio, 5.0))
+		draw_rect(sh_bar, Color(0.45, 0.84, 1.0, 0.95), true)
+
+	var hp_txt: String = "口碑 %d/%d" % [int(ceilf(_chef_hp)), int(roundf(_chef_max_hp))]
+	if _chef_shield > 0.5:
+		hp_txt += "  +%d盾" % int(roundf(_chef_shield))
+	UiThemeV2.draw_outlined_text(
+		self, f_bold,
+		Vector2(hp_rect.position.x, hp_rect.position.y + 20.0),
+		hp_txt, HORIZONTAL_ALIGNMENT_CENTER, hp_rect.size.x, 14,
+		UiThemeV2.CREAM_BG, UiThemeV2.COCOA_DARK, 3
+	)
+
+	# Stamina / Fire Heat Energy Bar
+	var st_rect := Rect2(Vector2(bar_x, h * 0.678), Vector2(bar_w, 24.0))
+	var st_border: Color = UiThemeV2.COL_STAMINA_LOW if _stamina_flash > 0.1 else UiThemeV2.COCOA_DARK
+	UiThemeV2.draw_rounded_box(self, st_rect, Color(0.26, 0.16, 0.12, 0.82), st_border, 10.0, 2.2)
+	var st_ratio: float = clampf(_disp_stamina / maxf(1.0, _max_stamina), 0.0, 1.0)
+	if st_ratio > 0.01:
+		var st_fill_col: Color = UiThemeV2.COL_STAMINA_LOW if _stamina_flash > 0.25 else UiThemeV2.COL_STAMINA
+		var sf := Rect2(st_rect.position + Vector2(3.0, 3.0), Vector2((st_rect.size.x - 6.0) * st_ratio, st_rect.size.y - 6.0))
+		UiThemeV2.draw_rounded_box(self, sf, st_fill_col, Color(0, 0, 0, 0), 7.0, 0.0)
+		var shimmer_x: float = sf.position.x + fmod(_anim_time * 90.0, maxf(12.0, sf.size.x))
+		if shimmer_x < sf.end.x - 6.0:
+			draw_rect(Rect2(Vector2(shimmer_x, sf.position.y + 2.0), Vector2(10.0, sf.size.y - 4.0)), Color(1.0, 0.94, 0.72, 0.42), true)
+
+	var st_txt: String = "火候 %.1f / %.1f" % [_stamina, _max_stamina]
+	if _stamina_flash > 0.25:
+		st_txt = "火候不足! %.1f / %.1f" % [_stamina, _max_stamina]
+	UiThemeV2.draw_outlined_text(
+		self, f_bold,
+		Vector2(st_rect.position.x, st_rect.position.y + 17.5),
+		st_txt, HORIZONTAL_ALIGNMENT_CENTER, st_rect.size.x, 13,
+		UiThemeV2.CREAM_BG, UiThemeV2.COCOA_DARK, 3
+	)
+
+
+func _draw_customer_side(w: float, h: float) -> void:
+	var f_bold: Font = UiThemeV2.get_font_bold()
+	var anchor: Vector2 = _get_customer_anchor_local()
+	var is_boss: bool = (customer_def != null and customer_def.is_boss)
+
+	# Boss golden halo, Picky Shield icy-blue barrier, & Picky Attack warning ring behind Customer Sprite
+	if is_boss:
+		var boss_pulse: float = 0.25 + 0.14 * sin(_anim_time * 3.8)
+		draw_circle(anchor + Vector2(0.0, -6.0), 66.0, Color(1.0, 0.78, 0.24, boss_pulse))
+		draw_arc(anchor + Vector2(0.0, -6.0), 68.0, 0.0, TAU, 36, Color(1.0, 0.72, 0.18, 0.7), 2.5, true)
+
+	if _customer_shield > 0.5:
+		var cs_pulse: float = 0.28 + 0.16 * sin(_anim_time * 6.0)
+		var dome_c: Vector2 = anchor + Vector2(0.0, -6.0)
+		draw_circle(dome_c, 70.0, Color(0.28, 0.72, 0.98, 0.22 + cs_pulse * 0.20))
+		draw_arc(dome_c, 70.0, 0.0, TAU, 36, Color(0.42, 0.86, 1.0, 0.95), 4.0, true)
+		draw_arc(dome_c, 64.0, 0.0, TAU, 36, Color(0.84, 0.97, 1.0, 0.70), 1.8, true)
+
+		# Prominent floating blue Picky Shield pill beside the Customer
+		var sh_pill := Rect2(Vector2(anchor.x - 108.0, anchor.y - 68.0), Vector2(88.0, 26.0))
+		UiThemeV2.draw_rounded_box(self, sh_pill, Color(0.16, 0.56, 0.88, 0.96), Color(0.76, 0.95, 1.0, 1.0), 10.0, 2.0)
+		UiThemeV2.draw_shield(self, Vector2(sh_pill.position.x + 15.0, sh_pill.get_center().y), 16.0, Color(0.74, 0.94, 1.0, 1.0), UiThemeV2.COCOA_DARK)
+		draw_string(
+			f_bold,
+			Vector2(sh_pill.position.x + 24.0, sh_pill.position.y + 18.0),
+			"盾 %d" % int(roundf(_customer_shield)),
+			HORIZONTAL_ALIGNMENT_CENTER,
+			sh_pill.size.x - 28.0,
+			13,
+			UiThemeV2.CREAM_BG
+		)
+	elif _cust_shield_break_flash > 0.05:
+		var br_r: float = 72.0 + (1.0 - _cust_shield_break_flash) * 26.0
+		draw_arc(anchor + Vector2(0.0, -6.0), br_r, 0.0, TAU, 36, Color(0.55, 0.92, 1.0, _cust_shield_break_flash), 4.5, true)
+
+	if battle_active and _customer_atk_ratio >= 0.72:
+		var warn_t: float = (_customer_atk_ratio - 0.72) / 0.28
+		var warn_pulse: float = 0.45 + 0.55 * absf(sin(_anim_time * 14.0))
+		draw_circle(anchor + Vector2(0.0, -6.0), 64.0 + warn_t * 14.0, Color(0.95, 0.18, 0.16, 0.20 * warn_pulse))
+		draw_arc(anchor + Vector2(0.0, -6.0), 64.0 + warn_t * 14.0, 0.0, TAU, 36, Color(0.96, 0.20, 0.16, 0.92 * warn_pulse), 3.5, true)
+
+	# Grounded shadow on counter
+	var sh_rect := Rect2(Vector2(anchor.x - 58.0, anchor.y + 52.0), Vector2(116.0, 16.0))
+	UiThemeV2.draw_rounded_box(self, sh_rect, Color(0.35, 0.22, 0.14, 0.24), Color(0, 0, 0, 0), 8.0, 0.0)
+
+	var bar_w: float = w * 0.39
+	var bar_x: float = w - bar_w - 24.0
+
+	# Customer Picky Attack Telegraph Bar (above Hunger bar)
+	var atk_rect := Rect2(Vector2(bar_x, h * 0.542), Vector2(bar_w, 24.0))
+	var warn_hot: bool = battle_active and _customer_atk_ratio >= 0.72
+	var atk_border: Color = UiThemeV2.COL_CRIT_RED if warn_hot else UiThemeV2.COCOA_DARK
+	UiThemeV2.draw_rounded_box(self, atk_rect, Color(0.28, 0.16, 0.14, 0.85), atk_border, 10.0, 2.0)
+
+	var atk_ratio: float = clampf(_customer_atk_ratio, 0.0, 1.0)
+	if atk_ratio > 0.01:
+		var atk_col: Color = UiThemeV2.COL_CRIT_RED if warn_hot else Color(0.93, 0.55, 0.24, 1.0)
+		var af := Rect2(atk_rect.position + Vector2(3.0, 3.0), Vector2((atk_rect.size.x - 6.0) * atk_ratio, atk_rect.size.y - 6.0))
+		UiThemeV2.draw_rounded_box(self, af, atk_col, Color(0, 0, 0, 0), 7.0, 0.0)
+
+	var atk_dmg: int = int(roundf(customer_def.attack_damage)) if customer_def != null else 15
+	var atk_txt: String = "挑食蓄力! 即将扣%d口碑" % atk_dmg if warn_hot else "催单蓄力 · 每%.1fs 扣%d" % [customer_def.attack_cd if customer_def != null else 3.8, atk_dmg]
+	UiThemeV2.draw_outlined_text(
+		self, f_bold,
+		Vector2(atk_rect.position.x, atk_rect.position.y + 17.5),
+		atk_txt, HORIZONTAL_ALIGNMENT_CENTER, atk_rect.size.x, 12,
+		Color(1.0, 0.96, 0.72, 1.0) if warn_hot else UiThemeV2.CREAM_BG,
+		UiThemeV2.COCOA_DARK, 3
+	)
+
+	# Customer Target Hunger Bar + Prominent Picky Shield Barrier
+	var hg_rect := Rect2(Vector2(bar_x, h * 0.605), Vector2(bar_w, 28.0))
+	var has_cshield: bool = (_customer_shield > 0.5)
+	if has_cshield:
+		UiThemeV2.draw_rounded_box(self, hg_rect.grow(2.5), Color(0.30, 0.76, 1.0, 0.28), Color(0.45, 0.88, 1.0, 0.95), 13.0, 2.4)
+	var hg_rim: Color = Color(0.38, 0.84, 1.0, 1.0) if has_cshield else UiThemeV2.COCOA_DARK
+	UiThemeV2.draw_rounded_box(self, hg_rect, Color(0.26, 0.16, 0.12, 0.88), hg_rim, 11.0, 2.4 if has_cshield else 2.2)
+
+	var hg_ratio: float = clampf(_disp_hunger / maxf(1.0, _customer_target), 0.0, 1.0)
+	var inner_w: float = hg_rect.size.x - 6.0
+	if hg_ratio > 0.005:
+		var hf := Rect2(hg_rect.position + Vector2(3.0, 3.0), Vector2(inner_w * hg_ratio, hg_rect.size.y - 6.0))
+		UiThemeV2.draw_rounded_box(self, hf, UiThemeV2.COL_HUNGER, Color(0, 0, 0, 0), 8.0, 0.0)
+		var hi := Rect2(hf.position + Vector2(4.0, 2.0), Vector2(maxf(0.0, hf.size.x - 8.0), 6.0))
+		draw_rect(hi, Color(1.0, 0.94, 0.66, 0.55), true)
+
+	# Subtle 25%/50%/75% fullness guide ticks & 100% golden goal star on right rim
+	for tk: int in range(1, 4):
+		var tx: float = hg_rect.position.x + 3.0 + inner_w * (float(tk) * 0.25)
+		draw_line(Vector2(tx, hg_rect.position.y + 4.0), Vector2(tx, hg_rect.end.y - 4.0), Color(1.0, 0.95, 0.84, 0.20), 1.2)
+	UiThemeV2.draw_star(self, Vector2(hg_rect.end.x - 11.0, hg_rect.get_center().y), 6.2, UiThemeV2.COL_CRIT_GOLD, UiThemeV2.COCOA_DARK, hg_ratio >= 0.99, 1.3)
+
+	if has_cshield:
+		var cs_ratio: float = clampf(_customer_shield / maxf(1.0, _customer_target * 0.30), 0.14, 1.0)
+		var cs_bar := Rect2(Vector2(hg_rect.position.x + 3.0, hg_rect.end.y - 9.0), Vector2(inner_w * cs_ratio, 6.0))
+		UiThemeV2.draw_rounded_box(self, cs_bar, Color(0.32, 0.80, 1.0, 0.98), Color(0.86, 0.98, 1.0, 0.95), 3.0, 1.0)
+
+	var pct: int = clampi(int(roundf((_customer_hunger / maxf(1.0, _customer_target)) * 100.0)), 0, 100)
+	var hg_txt: String = "饱食 %d/%d (%d%%)" % [int(roundf(_customer_hunger)), int(roundf(_customer_target)), pct]
+	if has_cshield:
+		hg_txt = "饱食 %d/%d (%d%%) · 蓝盾%d" % [int(roundf(_customer_hunger)), int(roundf(_customer_target)), pct, int(roundf(_customer_shield))]
+	UiThemeV2.draw_outlined_text(
+		self, f_bold,
+		Vector2(hg_rect.position.x + 2.0, hg_rect.position.y + 20.0),
+		hg_txt, HORIZONTAL_ALIGNMENT_CENTER, hg_rect.size.x - 18.0, 13 if has_cshield else 14,
+		UiThemeV2.CREAM_BG, UiThemeV2.COCOA_DARK, 3
+	)
+
+	# Goal & Shield-Break Guidance Pill directly below Fullness Bar
+	var tr_rect := Rect2(Vector2(bar_x, h * 0.678), Vector2(bar_w, 24.0))
+	if has_cshield:
+		UiThemeV2.draw_rounded_box(self, tr_rect, Color(0.18, 0.58, 0.90, 0.96), Color(0.76, 0.96, 1.0, 1.0), 10.0, 1.8)
+		UiThemeV2.draw_shield(self, Vector2(tr_rect.position.x + 15.0, tr_rect.get_center().y), 14.0, Color(0.78, 0.96, 1.0, 1.0), UiThemeV2.COCOA_DARK)
+		draw_string(
+			f_bold,
+			Vector2(tr_rect.position.x + 24.0, tr_rect.position.y + 17.0),
+			"挑剔盾 %d · 先破盾再涨饱食!" % int(roundf(_customer_shield)),
+			HORIZONTAL_ALIGNMENT_CENTER,
+			tr_rect.size.x - 28.0,
+			12,
+			UiThemeV2.CREAM_BG
+		)
+	elif battle_active:
+		var remain: int = maxi(0, int(ceilf(_customer_target - _customer_hunger)))
+		var goal_bg: Color = Color(0.95, 0.99, 0.92, 0.96) if remain == 0 else Color(1.0, 0.955, 0.855, 0.96)
+		var goal_rim: Color = UiThemeV2.COL_SUCCESS if remain == 0 else UiThemeV2.COL_HUNGER.darkened(0.15)
+		UiThemeV2.draw_rounded_box(self, tr_rect, goal_bg, goal_rim, 10.0, 1.8)
+		var goal_txt: String = "已喂满 100% · 胜利!" if remain == 0 else ("目标:喂满100%%获胜 · 还差%d" % remain)
+		draw_string(
+			f_bold,
+			Vector2(tr_rect.position.x + 4.0, tr_rect.position.y + 17.0),
+			goal_txt,
+			HORIZONTAL_ALIGNMENT_CENTER,
+			tr_rect.size.x - 8.0,
+			12,
+			UiThemeV2.COL_SUCCESS.darkened(0.15) if remain == 0 else UiThemeV2.COCOA_DARK
+		)
+	else:
+		UiThemeV2.draw_rounded_box(self, tr_rect, Color(1.0, 0.955, 0.855, 0.96), UiThemeV2.COL_HUNGER.darkened(0.15), 10.0, 1.8)
+		var extra_parts: Array[String] = []
+		if customer_def != null:
+			if customer_def.shield_per_attack > 0.0:
+				extra_parts.append("蓝盾+%d" % int(roundf(customer_def.shield_per_attack)))
+			if customer_def.chill_per_attack > 0:
+				extra_parts.append("凉%d" % customer_def.chill_per_attack)
+		var prep_goal: String = "目标:喂满100%获胜"
+		if not extra_parts.is_empty():
+			prep_goal += " · " + "/".join(extra_parts)
+		draw_string(
+			f_bold,
+			Vector2(tr_rect.position.x + 4.0, tr_rect.position.y + 17.0),
+			prep_goal,
+			HORIZONTAL_ALIGNMENT_CENTER,
+			tr_rect.size.x - 8.0,
+			12,
+			UiThemeV2.COCOA_DARK
+		)
+
+
+func _draw_center_combo(w: float, h: float) -> void:
+	var f_bold: Font = UiThemeV2.get_font_bold()
+	var cx: float = w * 0.50
+	var cy: float = h * 0.345
+
+	if _combo_count >= 2:
+		var pop: float = 1.0 + sin(_combo_pop * PI) * 0.24
+		var hot_col: Color = UiThemeV2.COL_CRIT_RED if _combo_count >= 20 else (UiThemeV2.COL_BAKERY if _combo_count >= 10 else UiThemeV2.COL_CRIT_GOLD)
+
+		# Fiery aura circle behind COMBO counter
+		draw_circle(Vector2(cx, cy), 46.0 * pop, Color(hot_col.r, hot_col.g, hot_col.b, 0.22))
+		draw_arc(Vector2(cx, cy), 46.0 * pop, 0.0, TAU, 32, Color(hot_col.r, hot_col.g, hot_col.b, 0.72), 2.5, true)
+
+		var num_sz: int = clampi(int(roundf(38.0 * pop)), 34, 52)
+		UiThemeV2.draw_outlined_text(
+			self, f_bold,
+			Vector2(cx - 72.0, cy + 10.0),
+			"%d" % _combo_count,
+			HORIZONTAL_ALIGNMENT_CENTER, 144.0, num_sz,
+			UiThemeV2.COL_CRIT_GOLD, UiThemeV2.COCOA_DARK, 6
+		)
+		var tag_rect := Rect2(Vector2(cx - 48.0, cy + 18.0), Vector2(96.0, 22.0))
+		UiThemeV2.draw_rounded_box(self, tag_rect, hot_col, UiThemeV2.COCOA_DARK, 9.0, 2.0)
+		var tier_txt: String = "厨神暴走!" if _combo_count >= 25 else ("超燃连击!" if _combo_count >= 12 else "COMBO!")
+		draw_string(f_bold, Vector2(tag_rect.position.x, tag_rect.position.y + 16.0), tier_txt, HORIZONTAL_ALIGNMENT_CENTER, tag_rect.size.x, 13, UiThemeV2.CREAM_BG)
+	else:
+		# Cozy VS badge in prep or first hit
+		draw_circle(Vector2(cx, cy), 28.0, Color(1.0, 0.95, 0.85, 0.94))
+		draw_arc(Vector2(cx, cy), 28.0, 0.0, TAU, 28, UiThemeV2.COCOA_DARK, 2.8, true)
+		UiThemeV2.draw_outlined_text(
+			self, f_bold,
+			Vector2(cx - 32.0, cy + 9.0),
+			"VS", HORIZONTAL_ALIGNMENT_CENTER, 64.0, 24,
+			UiThemeV2.COL_BAKERY, UiThemeV2.COCOA_DARK, 4
+		)
+
+
+func _draw_status_strip(w: float, h: float) -> void:
+	var f_bold: Font = UiThemeV2.get_font_bold()
+	var count: int = STATUS_KEYS.size()
+	var gap: float = 8.0
+	var margin_x: float = 14.0
+	var pill_w: float = (w - margin_x * 2.0 - gap * float(count - 1)) / float(count)
+	var pill_h: float = 42.0
+	var y: float = h * 0.798
+
+	for i: int in range(count):
+		var key: String = STATUS_KEYS[i]
+		var val: int = int(_status_values.get(key, 0))
+		var pop: float = float(_status_pops.get(key, 0.0))
+		var col: Color = UiThemeV2.get_status_color(key)
+		var active: bool = val > 0
+
+		var x: float = margin_x + float(i) * (pill_w + gap)
+		var rect := Rect2(Vector2(x, y), Vector2(pill_w, pill_h))
+		if pop > 0.01:
+			var g: float = sin(pop * PI) * 3.5
+			rect = rect.grow(g)
+
+		var bg: Color = Color(1.0, 0.978, 0.935, 0.98) if active else Color(0.955, 0.910, 0.845, 0.72)
+		var border: Color = col if active else Color(0.65, 0.54, 0.44, 0.65)
+		UiThemeV2.draw_rounded_box(self, rect, bg, border, 12.0, 2.4 if active else 1.5)
+
+		var icon_center := Vector2(rect.position.x + 19.0, rect.position.y + rect.size.y * 0.5)
+		UiThemeV2.draw_status_icon(self, key, icon_center, 10.5)
+
+		var short_name: String = UiThemeV2.get_status_short_name(key)
+		var name_col: Color = UiThemeV2.COCOA_DARK if active else UiThemeV2.COCOA_SOFT
+		draw_string(
+			f_bold,
+			Vector2(rect.position.x + 33.0, rect.position.y + 17.5),
+			short_name,
+			HORIZONTAL_ALIGNMENT_LEFT,
+			pill_w - 36.0,
+			12,
+			name_col
+		)
+		var val_col: Color = col.darkened(0.12) if active else UiThemeV2.COCOA_SOFT
+		draw_string(
+			f_bold,
+			Vector2(rect.position.x + 33.0, rect.position.y + 35.5),
+			"%d" % val,
+			HORIZONTAL_ALIGNMENT_LEFT,
+			pill_w - 36.0,
+			16,
+			val_col
+		)
+
+
+func _draw_bottom_ticker(w: float, h: float) -> void:
+	var f_reg: Font = UiThemeV2.get_font_regular()
+	var bar_h: float = 30.0
+	var bar_rect := Rect2(Vector2(14.0, h - bar_h - 8.0), Vector2(w - 28.0, bar_h))
+	UiThemeV2.draw_rounded_box(self, bar_rect, Color(0.32, 0.20, 0.14, 0.86), UiThemeV2.WOOD_MID, 10.0, 1.5)
+	draw_string(
+		f_reg,
+		Vector2(bar_rect.position.x + 12.0, bar_rect.position.y + 20.5),
+		_ticker_text,
+		HORIZONTAL_ALIGNMENT_CENTER,
+		bar_rect.size.x - 24.0,
+		14,
+		UiThemeV2.CREAM_BG
+	)
+
+
+# --- Top Unclipped VFX Layer Rendering ---
+
+func _draw_vfx_overlay() -> void:
+	if _vfx_layer == null:
+		return
+	var f_bold: Font = UiThemeV2.get_font_bold()
+
+	# 1. Shockwave Impact Rings
+	for rg: Dictionary in _rings:
+		var t: float = clampf(float(rg["t"]), 0.0, 1.0)
+		var col: Color = rg["color"] as Color
+		var r: float = lerpf(float(rg["r0"]), float(rg["r1"]), 1.0 - pow(1.0 - t, 2.0))
+		var alpha: float = (1.0 - t) * 0.90
+		_vfx_layer.draw_arc(rg["pos"] as Vector2, r, 0.0, TAU, 28, Color(col.r, col.g, col.b, alpha), maxf(1.5, 5.0 * (1.0 - t)), true)
+
+	# 2. Food & Enemy Parabolic Projectiles with Glowing Comet Trails
+	for p: Dictionary in _projectiles:
+		var trail: Array = p["trail"] as Array
+		var col: Color = p["color"] as Color
+		var is_crit: bool = bool(p["is_crit"])
+		var is_enemy: bool = bool(p["is_enemy"])
+
+		# Tapered glowing trail segments
+		for k: int in range(1, trail.size()):
+			var frac: float = float(k) / float(trail.size())
+			var p0: Vector2 = trail[k - 1] as Vector2
+			var p1: Vector2 = trail[k] as Vector2
+			var tw: float = (13.0 if is_crit else 9.0) * frac
+			_vfx_layer.draw_line(p0, p1, Color(col.r, col.g, col.b, frac * 0.65), tw, true)
+			_vfx_layer.draw_line(p0, p1, Color(1.0, 0.97, 0.86, frac * 0.72), tw * 0.42, true)
+
+		var head: Vector2 = trail[trail.size() - 1] as Vector2 if not trail.is_empty() else (p["start"] as Vector2)
+		var rad: float = float(p["radius"])
+
+		if is_enemy:
+			_vfx_layer.draw_circle(head, rad + 4.0, Color(col.r, col.g, col.b, 0.35))
+			UiThemeV2.draw_star(_vfx_layer, head, rad, col, UiThemeV2.COCOA_DARK, true, 2.0)
+		else:
+			# Glowing orb backing + rotating mini hand-drawn dish sprite!
+			_vfx_layer.draw_circle(head, rad + 5.0, Color(col.r, col.g, col.b, 0.36 if is_crit else 0.24))
+			_vfx_layer.draw_circle(head, rad * 0.86, Color(1.0, 0.98, 0.90, 0.92))
+			var tex: Texture2D = p["tex"] as Texture2D
+			if tex != null:
+				var sz: float = rad * 1.95
+				_vfx_layer.draw_set_transform(head, float(p["rot"]), Vector2.ONE)
+				_vfx_layer.draw_texture_rect(tex, Rect2(Vector2(-sz * 0.5, -sz * 0.5), Vector2(sz, sz)), false, Color.WHITE)
+				_vfx_layer.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+			else:
+				_vfx_layer.draw_circle(head, rad * 0.65, col)
+
+	# 3. Impact Particles (confetti / cream droplets / sparkles)
+	for pt: Dictionary in _particles:
+		var life_ratio: float = clampf(float(pt["life"]) / maxf(0.05, float(pt["max_life"])), 0.0, 1.0)
+		var col: Color = pt["color"] as Color
+		var draw_col := Color(col.r, col.g, col.b, life_ratio)
+		var sz: float = float(pt["size"]) * (0.45 + 0.55 * life_ratio)
+		if bool(pt["is_star"]):
+			UiThemeV2.draw_sparkle(_vfx_layer, pt["pos"] as Vector2, sz * 1.35, draw_col)
+		else:
+			_vfx_layer.draw_circle(pt["pos"] as Vector2, sz, draw_col)
+
+	# 4. Floating Damage & Crit Numbers
+	for fl: Dictionary in _floaters:
+		var life_ratio: float = clampf(float(fl["life"]) / maxf(0.05, float(fl["max_life"])), 0.0, 1.0)
+		var alpha: float = clampf(life_ratio * 2.0, 0.0, 1.0)
+		var is_big: bool = bool(fl["is_big"])
+		var pop: float = 1.0 + maxf(0.0, (life_ratio - 0.72) / 0.28) * (0.35 if is_big else 0.18)
+		var col: Color = fl["color"] as Color
+		var fill_c := Color(col.r, col.g, col.b, alpha)
+		var out_c := Color(UiThemeV2.COL_CRIT_RED.r, UiThemeV2.COL_CRIT_RED.g, UiThemeV2.COL_CRIT_RED.b, alpha) if is_big else Color(UiThemeV2.COCOA_DARK.r, UiThemeV2.COCOA_DARK.g, UiThemeV2.COCOA_DARK.b, alpha)
+		var fsize: int = maxi(14, int(roundf(float(int(fl["font_size"])) * pop)))
+		var pos: Vector2 = fl["pos"] as Vector2
+		UiThemeV2.draw_outlined_text(
+			_vfx_layer, f_bold,
+			Vector2(pos.x - 110.0, pos.y),
+			str(fl["text"]),
+			HORIZONTAL_ALIGNMENT_CENTER, 220.0, fsize,
+			fill_c, out_c, 6 if is_big else 4
+		)
+
+	# 5. Center Event Banner (Battle Start / Frenzy / Victory / Defeat)
+	if _banner_timer > 0.0 and not _banner_text.is_empty():
+		var alpha: float = clampf(_banner_timer * 2.2, 0.0, 1.0)
+		var bw: float = minf(size.x - 64.0, 440.0)
+		var bh: float = 52.0
+		var b_rect := Rect2(Vector2((size.x - bw) * 0.5, size.y * 0.165), Vector2(bw, bh))
+		UiThemeV2.draw_rounded_box(
+			_vfx_layer, b_rect,
+			Color(0.24, 0.13, 0.09, 0.90 * alpha),
+			Color(_banner_col.r, _banner_col.g, _banner_col.b, alpha),
+			16.0, 3.0
+		)
+		UiThemeV2.draw_outlined_text(
+			_vfx_layer, f_bold,
+			Vector2(b_rect.position.x, b_rect.position.y + 34.0),
+			_banner_text, HORIZONTAL_ALIGNMENT_CENTER, b_rect.size.x, 22,
+			Color(_banner_col.r, _banner_col.g, _banner_col.b, alpha),
+			Color(0.18, 0.09, 0.06, alpha), 4
+		)
