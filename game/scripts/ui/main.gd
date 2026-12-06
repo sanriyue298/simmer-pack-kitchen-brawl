@@ -73,7 +73,9 @@ func _ready() -> void:
 
 	_build_ui()
 
-	if _capture_mode == "android_qa":
+	if _capture_mode == "demo_video":
+		_setup_demo_video()
+	elif _capture_mode == "android_qa":
 		_setup_android_qa_capture()
 	elif _capture_mode == "m6":
 		_setup_m6_capture_showcase()
@@ -105,6 +107,9 @@ func _parse_capture_arg() -> void:
 		elif arg.begins_with("--android-qa="):
 			_capture_dir = arg.trim_prefix("--android-qa=").strip_edges()
 			_capture_mode = "android_qa"
+		elif arg == "--demo-video":
+			_capture_dir = "demo_video"
+			_capture_mode = "demo_video"
 		elif arg.begins_with("--safe-area-sim="):
 			var raw: String = arg.trim_prefix("--safe-area-sim=").strip_edges()
 			var parts: PackedStringArray = raw.split(",")
@@ -1068,7 +1073,9 @@ func _process(delta: float) -> void:
 			_commit_and_open_recap()
 
 	if not _capture_dir.is_empty():
-		if _capture_mode == "android_qa":
+		if _capture_mode == "demo_video":
+			_step_demo_video(delta)
+		elif _capture_mode == "android_qa":
 			_step_android_qa_capture(delta)
 		elif _capture_mode == "m6":
 			_step_m6_auto_capture(delta)
@@ -1464,6 +1471,57 @@ func _step_m6_auto_capture(delta: float) -> void:
 	elif _capture_step == 3 and _capture_timer >= 0.45:
 		_save_viewport_png("m6_04_safe_area_notch_gameplay.png")
 		_capture_step = 4
+		get_tree().quit(0)
+
+
+func _setup_demo_video() -> void:
+	meta_profile.reset_all_progress(false)
+	_show_screen(AppScreen.GAMEPLAY)
+	run_state.start_new_run("bobo", 2026, meta_profile.get_active_bonuses())
+	run_state.stage = 6
+	run_state.hearts = 5
+	run_state.gold = 28
+	run_state.grid.cells[Vector2i(1, 0)] = V2Types.CellKind.HASTE
+	run_state.grid.cells[Vector2i(2, 0)] = V2Types.CellKind.HASTE
+	run_state.grid.cells[Vector2i(3, 0)] = V2Types.CellKind.SWEET
+	run_state.grid.cells[Vector2i(4, 0)] = V2Types.CellKind.FORTUNE
+	run_state.grid.cells[Vector2i(0, 1)] = V2Types.CellKind.HASTE
+	run_state.grid.cells[Vector2i(0, 2)] = V2Types.CellKind.SWEET
+	run_state.grid.cells[Vector2i(0, 3)] = V2Types.CellKind.FORTUNE
+	for old_it: V2Types.DishInstance in run_state.grid.get_all_board_items():
+		run_state.grid.remove_from_board(old_it.uid)
+	var demo_plan: Array[Array] = [
+		["molten_butter_oven", 2, Vector2i(1, 1), 0],
+		["caramel_mille_feuille", 2, Vector2i(2, 1), 0],
+		["berry_cloud_sundae", 2, Vector2i(4, 1), 0],
+		["royal_gold_palace", 2, Vector2i(1, 2), 0],
+		["inferno_chili_wok", 2, Vector2i(2, 2), 0],
+		["fortune_treasure_boat", 2, Vector2i(3, 2), 0],
+		["kyoto_matcha_cup", 2, Vector2i(1, 3), 0],
+		["michelin_codex", 2, Vector2i(3, 3), 0],
+	]
+	for e: Array in demo_plan:
+		var inst: V2Types.DishInstance = run_state.create_dish_instance(str(e[0]), int(e[1]))
+		run_state.grid.place_item(inst, e[2] as Vector2i, int(e[3]))
+	_sync_all_views()
+	_capture_step = 0
+	_capture_timer = 0.0
+
+
+func _step_demo_video(delta: float) -> void:
+	_capture_timer += delta
+	if _capture_step == 0 and _capture_timer >= 1.2:
+		_on_shop_reroll_requested()
+		_capture_step = 1
+	elif _capture_step == 1 and _capture_timer >= 2.6:
+		_on_battle_start_requested()
+		_capture_step = 2
+	elif _capture_step == 2 and _recap_modal != null and _recap_modal.visible:
+		_capture_step = 3
+		_capture_timer = 0.0
+	elif _capture_step == 3 and _capture_timer >= 3.2:
+		get_tree().quit(0)
+	elif _capture_step == 2 and _capture_timer >= 22.0:
 		get_tree().quit(0)
 
 

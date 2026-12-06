@@ -708,7 +708,7 @@ def craft_branding() -> None:
         f_title = f_sub = f_tag = ImageFont.load_default()
 
     d = ImageDraw.Draw(splash)
-    d.text((360, 840), "咕嘟便当 2.0", fill=COCOA, font=f_title, anchor="mm")
+    d.text((360, 840), "咕嘟便当", fill=COCOA, font=f_title, anchor="mm")
     d.text((360, 898), "SIMMER PACK · KITCHEN BRAWL", fill=(184, 102, 44, 255), font=f_sub, anchor="mm")
     d.text((360, 1025), "正在预热烤箱与准备便当格...", fill=COCOA_SOFT, font=f_tag, anchor="mm")
 

@@ -537,7 +537,7 @@ func _draw() -> void:
 	_draw_nav_grid(f_bold, f_reg)
 
 	# Footer
-	var footer_txt: String = "咕嘟便当 2.0 · 竖屏实时料理自走棋 · 进度与断点自动保存"
+	var footer_txt: String = "咕嘟便当 · 竖屏实时料理自走棋 · 进度与断点自动保存"
 	draw_string(f_reg, Vector2(20.0, h - 24.0), footer_txt, HORIZONTAL_ALIGNMENT_CENTER, w - 40.0, 14, UiThemeV2.COCOA_MID)
 
 	if not _modal_mode.is_empty():
@@ -599,8 +599,8 @@ func _draw_hero_banner(w: float, f_bold: Font, f_reg: Font) -> void:
 	UiThemeV2.draw_outlined_text(
 		self, f_bold,
 		Vector2(banner.position.x, banner.position.y + 82.0),
-		"咕嘟便当 2.0",
-		HORIZONTAL_ALIGNMENT_CENTER, banner.size.x, 46,
+		"咕嘟便当",
+		HORIZONTAL_ALIGNMENT_CENTER, banner.size.x, 48,
 		UiThemeV2.COL_BAKERY, UiThemeV2.COCOA_DARK, 7
 	)
 	draw_string(
