@@ -204,6 +204,160 @@ func try_place_auto(inst: V2Types.DishInstance) -> bool:
 	return false
 
 
+func _sim_can_place(dish_id: String, pos: Vector2i, rot: int, sim_occ: Dictionary) -> bool:
+	var occ_cells: Array[Vector2i] = get_occupied_cells_for(dish_id, pos, rot)
+	if occ_cells.is_empty():
+		return false
+	for c: Vector2i in occ_cells:
+		if not is_in_bounds(c) or not is_unlocked(c) or sim_occ.has(c):
+			return false
+	return true
+
+
+func plan_swap_place(inst: V2Types.DishInstance, pos: Vector2i, rotation: int) -> Dictionary:
+	if inst == null:
+		return {"ok": false}
+	var rot: int = posmod(rotation, 4)
+	var target_cells: Array[Vector2i] = get_occupied_cells_for(inst.dish_id, pos, rot)
+	if target_cells.is_empty():
+		return {"ok": false}
+	var overlapped_uids: Array[int] = []
+	for c: Vector2i in target_cells:
+		if not is_in_bounds(c) or not is_unlocked(c):
+			return {"ok": false}
+		if cell_to_uid.has(c):
+			var occ_uid: int = int(cell_to_uid[c])
+			if occ_uid != inst.uid and not overlapped_uids.has(occ_uid):
+				overlapped_uids.append(occ_uid)
+	if overlapped_uids.is_empty():
+		return {"ok": true, "is_swap": false, "pos": pos, "rot": rot, "displaced": [], "overlapped_uids": []}
+
+	var from_board: bool = items.has(inst.uid)
+	var from_storage: bool = false
+	for st: V2Types.DishInstance in storage:
+		if st.uid == inst.uid:
+			from_storage = true
+			break
+	var orig_pos: Vector2i = inst.grid_pos if from_board else Vector2i(-1, -1)
+
+	# Simulate board occupancy after lifting inst & all overlapped dishes and placing inst at target
+	var sim_occ: Dictionary = cell_to_uid.duplicate()
+	if from_board:
+		for oc: Vector2i in get_item_cells(inst):
+			sim_occ.erase(oc)
+	var overlapped_items: Array[V2Types.DishInstance] = []
+	for ouid: int in overlapped_uids:
+		if not items.has(ouid):
+			return {"ok": false}
+		var oinst: V2Types.DishInstance = items[ouid] as V2Types.DishInstance
+		overlapped_items.append(oinst)
+		for oc2: Vector2i in get_item_cells(oinst):
+			sim_occ.erase(oc2)
+	for tc: Vector2i in target_cells:
+		sim_occ[tc] = inst.uid
+
+	var avail_storage: int = maxi(0, V2Types.STORAGE_CAPACITY - storage.size()) + (1 if from_storage else 0)
+	var moves: Array[Dictionary] = []
+
+	for b: V2Types.DishInstance in overlapped_items:
+		# When dragging from Storage onto a single board dish, swapping the board dish into Storage is intuitive & seamless
+		if from_storage and overlapped_items.size() == 1 and avail_storage > 0:
+			avail_storage -= 1
+			moves.append({"inst": b, "to_storage": true, "pos": Vector2i(-1, -1), "rot": b.rotation})
+			continue
+
+		var found: bool = false
+		var found_pos: Vector2i = Vector2i(-1, -1)
+		var found_rot: int = b.rotation
+		# STRICTLY preserve b.rotation — never silently flip horizontal <-> vertical during swap!
+		var rots_try: Array[int] = [b.rotation]
+
+		# 1. Prefer inst's original position and its immediate neighborhood (for crisp 1-for-1 visual swap)
+		if from_board and orig_pos.x >= 0:
+			var local_offsets: Array[Vector2i] = [
+				Vector2i(0, 0),
+				Vector2i(-1, 0), Vector2i(1, 0), Vector2i(0, -1), Vector2i(0, 1),
+				Vector2i(-1, -1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(1, 1),
+			]
+			for off: Vector2i in local_offsets:
+				var cand: Vector2i = orig_pos + off
+				for r_try: int in rots_try:
+					if _sim_can_place(b.dish_id, cand, r_try, sim_occ):
+						found = true
+						found_pos = cand
+						found_rot = r_try
+						break
+				if found:
+					break
+
+		# 2. Fallback: nearest open slot on board (sorted by distance to orig_pos or b's old pos)
+		if not found:
+			var ref_p: Vector2i = orig_pos if (from_board and orig_pos.x >= 0) else b.grid_pos
+			var best_dist: int = 9999
+			for y: int in range(V2Types.GRID_ROWS):
+				for x: int in range(V2Types.GRID_COLS):
+					var cand2 := Vector2i(x, y)
+					var dist: int = absi(cand2.x - ref_p.x) + absi(cand2.y - ref_p.y)
+					if dist >= best_dist:
+						continue
+					for r_try2: int in rots_try:
+						if _sim_can_place(b.dish_id, cand2, r_try2, sim_occ):
+							found = true
+							found_pos = cand2
+							found_rot = r_try2
+							best_dist = dist
+							break
+
+		if found:
+			for bc: Vector2i in get_occupied_cells_for(b.dish_id, found_pos, found_rot):
+				sim_occ[bc] = b.uid
+			moves.append({"inst": b, "to_storage": false, "pos": found_pos, "rot": found_rot})
+		elif avail_storage > 0:
+			avail_storage -= 1
+			moves.append({"inst": b, "to_storage": true, "pos": Vector2i(-1, -1), "rot": b.rotation})
+		else:
+			return {"ok": false}
+
+	return {
+		"ok": true,
+		"is_swap": true,
+		"pos": pos,
+		"rot": rot,
+		"displaced": moves,
+		"overlapped_uids": overlapped_uids,
+	}
+
+
+func execute_swap_place(inst: V2Types.DishInstance, pos: Vector2i, rotation: int) -> Dictionary:
+	var plan: Dictionary = plan_swap_place(inst, pos, rotation)
+	if not bool(plan.get("ok", false)):
+		return plan
+	var rot: int = int(plan.get("rot", posmod(rotation, 4)))
+	if not bool(plan.get("is_swap", false)):
+		var placed_ok: bool = place_item(inst, pos, rot)
+		plan["ok"] = placed_ok
+		return plan
+
+	var moves: Array = plan.get("displaced", []) as Array
+	# Lift inst & all displaced items first so placements cannot collide with old footprints
+	remove_anywhere(inst.uid)
+	for m_v: Variant in moves:
+		var m: Dictionary = m_v as Dictionary
+		var b: V2Types.DishInstance = m["inst"] as V2Types.DishInstance
+		remove_anywhere(b.uid)
+
+	place_item(inst, pos, rot)
+	for m_v2: Variant in moves:
+		var m2: Dictionary = m_v2 as Dictionary
+		var b2: V2Types.DishInstance = m2["inst"] as V2Types.DishInstance
+		if bool(m2.get("to_storage", false)):
+			b2.grid_pos = Vector2i(-1, -1)
+			storage.append(b2)
+		else:
+			place_item(b2, m2["pos"] as Vector2i, int(m2["rot"]))
+	return plan
+
+
 func rotate_placed_item(uid: int) -> bool:
 	if not items.has(uid):
 		return false
@@ -233,6 +387,7 @@ func merge_items(source: V2Types.DishInstance, target: V2Types.DishInstance) -> 
 	remove_anywhere(source.uid)
 	target.star += 1
 	target.perm_dmg_bonus += source.perm_dmg_bonus
+	target.paid_cost = -1
 	return true
 
 
@@ -422,6 +577,122 @@ func execute_fusion_link(link: V2Types.FusionLink, new_uid: int) -> V2Types.Dish
 	return fused
 
 
+func has_storage_overflow() -> bool:
+	return storage.size() > V2Types.STORAGE_CAPACITY
+
+
+func upgrade_random_normal_cells(count: int, rng: RandomNumberGenerator) -> Array[Vector2i]:
+	var normals: Array[Vector2i] = []
+	for k: Variant in cells.keys():
+		if int(cells[k]) == V2Types.CellKind.NORMAL:
+			normals.append(k as Vector2i)
+	var upgraded: Array[Vector2i] = []
+	var kinds: Array[int] = [V2Types.CellKind.HASTE, V2Types.CellKind.SWEET, V2Types.CellKind.FORTUNE]
+	while upgraded.size() < count and not normals.is_empty():
+		var idx: int = rng.randi_range(0, normals.size() - 1) if rng != null else 0
+		var pos: Vector2i = normals[idx]
+		normals.remove_at(idx)
+		var new_kind: int = kinds[rng.randi_range(0, kinds.size() - 1)] if rng != null else V2Types.CellKind.HASTE
+		cells[pos] = new_kind
+		upgraded.append(pos)
+	return upgraded
+
+
+func compute_dish_live_stats(
+	inst: V2Types.DishInstance,
+	relics: Array[String],
+	held_gold: int,
+	chef: V2Types.ChefDef
+) -> Dictionary:
+	if inst == null or catalog == null:
+		return {}
+	var def: V2Types.DishDef = catalog.get_dish(inst.dish_id)
+	if def == null:
+		return {}
+	var on_board: bool = (inst.grid_pos.x >= 0 and items.has(inst.uid))
+	var scale: float = inst.star_scale()
+	var incoming_haste: float = 0.0
+	var incoming_dmg: float = 0.0
+	var incoming_spice: int = 0
+	var buff_sources: Array[String] = []
+	var star_targets: Array[V2Types.DishInstance] = []
+
+	if on_board:
+		star_targets = get_star_targets(inst)
+		for other: V2Types.DishInstance in get_all_board_items():
+			if other.uid == inst.uid:
+				continue
+			var odef: V2Types.DishDef = catalog.get_dish(other.dish_id)
+			if odef == null:
+				continue
+			var o_targets: Array[V2Types.DishInstance] = get_star_targets(other)
+			var hits_self: bool = false
+			for t: V2Types.DishInstance in o_targets:
+				if t.uid == inst.uid:
+					hits_self = true
+					break
+			if hits_self:
+				var oscale: float = other.star_scale()
+				if odef.star_haste_to_neighbors > 0.0:
+					incoming_haste += odef.star_haste_to_neighbors
+					buff_sources.append("%s (+%d%%速)" % [odef.display_name, int(roundf(odef.star_haste_to_neighbors * 100.0))])
+				if odef.star_dmg_to_neighbors > 0.0:
+					var d_add: float = odef.star_dmg_to_neighbors * oscale
+					incoming_dmg += d_add
+					buff_sources.append("%s (+%.0f伤)" % [odef.display_name, d_add])
+				if odef.star_spice_to_neighbors > 0:
+					incoming_spice += odef.star_spice_to_neighbors
+					buff_sources.append("%s (+%d辛香)" % [odef.display_name, odef.star_spice_to_neighbors])
+
+	var haste_cells: int = count_item_cell_kind(inst, V2Types.CellKind.HASTE) if on_board else 0
+	var sweet_cells: int = count_item_cell_kind(inst, V2Types.CellKind.SWEET) if on_board else 0
+	var fort_cells: int = count_item_cell_kind(inst, V2Types.CellKind.FORTUNE) if on_board else 0
+
+	var cell_haste: float = minf(0.30, float(haste_cells) * 0.15)
+	if cell_haste > 0.001:
+		buff_sources.append("疾风烤盘 (+%d%%速)" % int(roundf(cell_haste * 100.0)))
+	if sweet_cells > 0:
+		buff_sources.append("糖霜托盘 (开战+%d盾)" % (sweet_cells * 6))
+	if fort_cells > 0:
+		buff_sources.append("聚宝木盒 (战后+%d金)" % fort_cells)
+
+	var self_star_haste: float = float(star_targets.size()) * def.star_self_haste_per_filled
+	var self_star_dmg: float = float(star_targets.size()) * def.star_self_dmg_per_filled * scale
+	var relic_haste: float = 0.14 if relics.has("turbo_oven") else 0.0
+	var total_haste: float = cell_haste + incoming_haste + self_star_haste + relic_haste
+
+	var base_cd: float = maxf(0.65, def.cooldown)
+	var eff_cd: float = base_cd / maxf(0.35, 1.0 + total_haste)
+
+	var fusion_mult: float = 1.25 if (def.is_fusion and relics.has("fusion_catalyst")) else 1.0
+	var chef_mult: float = 1.0
+	if chef != null and chef.id == "afu":
+		chef_mult += minf(0.48, float(int(maxi(0, held_gold) / 8)) * 0.08)
+
+	var base_dmg: float = def.base_damage * scale
+	var flat_bonus: float = inst.perm_dmg_bonus + incoming_dmg + self_star_dmg
+	var eff_total_dmg: float = (base_dmg + flat_bonus) * fusion_mult * chef_mult
+	var hits: int = maxi(1, def.hit_count)
+	var eff_shield: float = def.shield_gain * scale * fusion_mult * (1.25 if relics.has("sweet_fortress") else 1.0)
+
+	return {
+		"on_board": on_board,
+		"base_cd": base_cd,
+		"eff_cd": eff_cd,
+		"total_haste_pct": int(roundf(total_haste * 100.0)),
+		"base_dmg": base_dmg,
+		"eff_total_dmg": eff_total_dmg,
+		"eff_per_hit": eff_total_dmg / float(hits),
+		"hits": hits,
+		"perm_dmg_bonus": inst.perm_dmg_bonus,
+		"eff_shield": eff_shield,
+		"extra_spice": incoming_spice,
+		"filled_stars": star_targets.size(),
+		"total_stars": def.star_offsets.size(),
+		"buff_sources": buff_sources,
+	}
+
+
 # --- Serialization ---
 
 func to_dict() -> Dictionary:
@@ -466,7 +737,14 @@ func from_dict(d: Dictionary) -> void:
 	var raw_storage: Array = d.get("storage", []) as Array
 	for item_raw: Variant in raw_storage:
 		var inst: V2Types.DishInstance = V2Types.DishInstance.from_dict(item_raw as Dictionary)
-		move_to_storage(inst)
+		inst.grid_pos = Vector2i(-1, -1)
+		var dup: bool = false
+		for ex: V2Types.DishInstance in storage:
+			if ex.uid == inst.uid:
+				dup = true
+				break
+		if not dup:
+			storage.append(inst)
 
 
 func _clear_item_cells(uid: int) -> void:

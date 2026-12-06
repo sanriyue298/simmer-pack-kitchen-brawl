@@ -2,6 +2,7 @@ class_name BattleRecapModal
 extends Control
 
 signal continue_prep_requested()
+signal event_select_requested()
 signal relic_chosen(relic_id: String)
 signal enter_endless_requested()
 signal restart_run_requested(chef_id: String)
@@ -165,9 +166,9 @@ func _layout_modal() -> void:
 		for i: int in range(3):
 			_relic_rects.append(Rect2(Vector2(_card_rect.position.x + 26.0, r_top + float(i) * (r_h + r_gap)), Vector2(card_w - 52.0, r_h)))
 
-	# Layout Chef Selector Pills for VICTORY / GAME_OVER
+	# Layout Chef Selector Pills ONLY for GAME_OVER (VICTORY has Endless/Lobby buttons, no restart!)
 	_chef_pill_rects.clear()
-	if current_view == ModalView.VICTORY or current_view == ModalView.GAME_OVER:
+	if current_view == ModalView.GAME_OVER:
 		var c_ids: Array[String] = ["bobo", "lulu", "afu"]
 		var pill_gap: float = 12.0
 		var pill_w: float = (card_w - 56.0 - pill_gap * 2.0) / 3.0
@@ -205,6 +206,9 @@ func _refresh_buttons() -> void:
 			if run_state != null and run_state.phase == RunStateV2.Phase.RELIC_SELECT:
 				_primary_btn.text = "下一步：挑选主厨秘技 (3选1)"
 				UiThemeV2.style_action_button(_primary_btn, UiThemeV2.RARITY_EPIC_BORDER, UiThemeV2.RARITY_EPIC_BORDER.lightened(0.1), UiThemeV2.CREAM_BG)
+			elif run_state != null and run_state.phase == RunStateV2.Phase.EVENT_SELECT:
+				_primary_btn.text = "下一步：触发厨房奇遇 (3选1)"
+				UiThemeV2.style_action_button(_primary_btn, UiThemeV2.COL_FORTUNE, UiThemeV2.COL_FORTUNE.lightened(0.1), UiThemeV2.COCOA_DARK)
 			elif run_state != null and run_state.phase == RunStateV2.Phase.VICTORY:
 				_primary_btn.text = "进入十关厨王荣耀结算!"
 				UiThemeV2.style_action_button(_primary_btn, UiThemeV2.RARITY_LEGEND_BORDER, UiThemeV2.RARITY_LEGEND_GLOW, UiThemeV2.COCOA_DARK)
@@ -244,6 +248,9 @@ func _on_primary_pressed() -> void:
 		ModalView.RECAP:
 			if run_state != null and run_state.phase == RunStateV2.Phase.RELIC_SELECT:
 				open_relic_select(run_state)
+			elif run_state != null and run_state.phase == RunStateV2.Phase.EVENT_SELECT:
+				close_modal()
+				event_select_requested.emit()
 			elif run_state != null and run_state.phase == RunStateV2.Phase.VICTORY:
 				open_victory_summary(run_state)
 			elif run_state != null and run_state.phase == RunStateV2.Phase.GAME_OVER:
@@ -288,7 +295,7 @@ func _gui_input(event: InputEvent) -> void:
 						relic_chosen.emit(rid)
 						accept_event()
 						return
-	elif current_view == ModalView.VICTORY or current_view == ModalView.GAME_OVER:
+	elif current_view == ModalView.GAME_OVER:
 		if event is InputEventMouseButton:
 			var mb: InputEventMouseButton = event as InputEventMouseButton
 			if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
@@ -689,6 +696,7 @@ func _draw_end_summary_view(is_victory: bool) -> void:
 	var fu_s: int = int(_star_reward_info.get("fusion_stars", 0))
 	var cl_s: int = int(_star_reward_info.get("clear_stars", 0))
 	var en_s: int = int(_star_reward_info.get("endless_stars", 0))
+	var asc_b: int = int(_star_reward_info.get("ascension_bonus", 0))
 	var detail_parts: Array[String] = ["胜场+%d" % st_s]
 	if fu_s > 0:
 		detail_parts.append("融合+%d" % fu_s)
@@ -696,23 +704,34 @@ func _draw_end_summary_view(is_victory: bool) -> void:
 		detail_parts.append("十关通关+%d" % cl_s)
 	if en_s > 0:
 		detail_parts.append("无尽+%d" % en_s)
+	if asc_b > 0:
+		detail_parts.append("进阶+%d" % asc_b)
 	draw_string(f_bold, Vector2(star_r.position.x + 54.0, star_r.position.y + 27.0), "本局收获 +%d 厨神星！（已永久存入局外天赋库）" % show_stars, HORIZONTAL_ALIGNMENT_LEFT, cw - 66.0, 17, UiThemeV2.COCOA_DARK)
 	draw_string(UiThemeV2.get_font_regular(), Vector2(star_r.position.x + 54.0, star_r.position.y + 52.0), "明细：" + " · ".join(detail_parts) + " · 可返回大厅升级天赋树", HORIZONTAL_ALIGNMENT_LEFT, cw - 66.0, 13, UiThemeV2.COCOA_MID)
 
-	# Chef selector pills above Restart button
-	draw_string(f_bold, Vector2(x0, _card_rect.end.y - 172.0), "下局出战主厨选择：", HORIZONTAL_ALIGNMENT_LEFT, cw, 13, UiThemeV2.COCOA_MID)
-	var labels: Dictionary = {
-		"bobo": "波波 · 烘焙火球",
-		"lulu": "露露 · 甜点反伤",
-		"afu": "阿福 · 招财暴击",
-	}
-	for cid_key: Variant in _chef_pill_rects.keys():
-		var cid: String = str(cid_key)
-		var pr: Rect2 = _chef_pill_rects[cid_key] as Rect2
-		var sel: bool = (cid == _selected_restart_chef)
-		var c_col: Color = UiThemeV2.get_chef_color(cid)
-		UiThemeV2.draw_rounded_box(self, pr, c_col if sel else UiThemeV2.CREAM_CARD, UiThemeV2.COCOA_DARK, 12.0, 2.6 if sel else 1.8)
-		draw_string(f_bold, Vector2(pr.position.x, pr.position.y + 29.0), str(labels.get(cid, cid)), HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, 14, UiThemeV2.CREAM_BG if sel else UiThemeV2.COCOA_DARK)
+	if is_victory:
+		var unlocked_asc: int = int(_star_reward_info.get("unlocked_ascension", -1))
+		var v_box := Rect2(Vector2(x0, _card_rect.end.y - 164.0), Vector2(cw, 66.0))
+		UiThemeV2.draw_rounded_box(self, v_box, Color(0.955, 0.992, 0.945, 0.98), UiThemeV2.COL_SUCCESS, 14.0, 2.2)
+		var v_title: String = "荣耀解锁！米其林 %d★ 进阶挑战已开放！" % unlocked_asc if unlocked_asc > 0 else "已完成米其林 %d★ 挑战！继续冲击无尽模式吧" % run_state.ascension_level
+		draw_string(f_bold, Vector2(v_box.position.x + 14.0, v_box.position.y + 28.0), v_title, HORIZONTAL_ALIGNMENT_CENTER, cw - 28.0, 16, UiThemeV2.COL_SUCCESS.darkened(0.20))
+		var v_sub: String = "可在大厅自由切换星级难度，更高星级附带强力词缀与高额厨神星加成！" if unlocked_asc > 0 else "点击下方进入无尽模式（回 +2 红心 + 挑 1 项新秘技）或返回大厅切换难度！"
+		draw_string(UiThemeV2.get_font_regular(), Vector2(v_box.position.x + 14.0, v_box.position.y + 52.0), v_sub, HORIZONTAL_ALIGNMENT_CENTER, cw - 28.0, 13, UiThemeV2.COCOA_MID)
+	else:
+		# Chef selector pills above Restart button (GAME_OVER only)
+		draw_string(f_bold, Vector2(x0, _card_rect.end.y - 172.0), "下局出战主厨选择：", HORIZONTAL_ALIGNMENT_LEFT, cw, 13, UiThemeV2.COCOA_MID)
+		var labels: Dictionary = {
+			"bobo": "波波 · 烘焙火球",
+			"lulu": "露露 · 甜点反伤",
+			"afu": "阿福 · 招财暴击",
+		}
+		for cid_key: Variant in _chef_pill_rects.keys():
+			var cid: String = str(cid_key)
+			var pr: Rect2 = _chef_pill_rects[cid_key] as Rect2
+			var sel: bool = (cid == _selected_restart_chef)
+			var c_col: Color = UiThemeV2.get_chef_color(cid)
+			UiThemeV2.draw_rounded_box(self, pr, c_col if sel else UiThemeV2.CREAM_CARD, UiThemeV2.COCOA_DARK, 12.0, 2.6 if sel else 1.8)
+			draw_string(f_bold, Vector2(pr.position.x, pr.position.y + 29.0), str(labels.get(cid, cid)), HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, 14, UiThemeV2.CREAM_BG if sel else UiThemeV2.COCOA_DARK)
 
 
 func _draw_mini_dish_icon(center: Vector2, def: V2Types.DishDef, icon_sz: float) -> void:

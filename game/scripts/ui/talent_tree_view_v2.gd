@@ -311,8 +311,8 @@ func _draw_talent_card(def: Dictionary, rect: Rect2, btn_rect: Rect2, f_bold: Fo
 	var next_txt: String = "已达最高级！" if is_max else ("下一级：" + MetaProfile.format_talent_effect(tid, lv + 1))
 	draw_string(f_bold, Vector2(eff_box.position.x + 10.0, eff_box.position.y + 46.0), next_txt, HORIZONTAL_ALIGNMENT_LEFT, eff_box.size.x - 20.0, 13, UiThemeV2.COL_SUCCESS if not is_max else UiThemeV2.RARITY_LEGEND_BORDER.darkened(0.2))
 
-	# Description
-	draw_multiline_string(f_reg, Vector2(cx, rect.end.y - 36.0), tdesc, HORIZONTAL_ALIGNMENT_LEFT, cw, 12, 2, UiThemeV2.COCOA_MID)
+	# Description (CJK-safe wrapping)
+	UiThemeV2.draw_cjk_multiline(self, f_reg, Vector2(cx, rect.end.y - 36.0), tdesc, HORIZONTAL_ALIGNMENT_LEFT, cw, 12, 2, UiThemeV2.COCOA_MID)
 
 	# Right Upgrade CTA Button
 	var is_hov: bool = (_hovered_upgrade == tid)

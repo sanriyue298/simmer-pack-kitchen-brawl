@@ -2,10 +2,10 @@ class_name ItemCatalog
 extends RefCounted
 
 const STAGE_HUNGERS: Array[float] = [
-	280.0, 620.0, 1300.0, 2500.0, 4400.0,
-	7200.0, 11200.0, 16500.0, 23000.0, 31500.0,
+	280.0, 650.0, 1480.0, 2900.0, 5200.0,
+	8800.0, 14000.0, 21000.0, 29500.0, 40500.0,
 ]
-const ENDLESS_HUNGER_FACTOR: float = 1.32
+const ENDLESS_HUNGER_FACTOR: float = 1.30
 
 var _dishes: Dictionary = {} # id -> V2Types.DishDef
 var _base_dish_order: Array[String] = []
@@ -18,6 +18,8 @@ var _chef_order: Array[String] = []
 var _relics: Dictionary = {} # id -> V2Types.RelicDef
 var _relic_order: Array[String] = []
 var _customers: Array[V2Types.CustomerDef] = []
+var _events: Dictionary = {} # id -> V2Types.KitchenEventDef
+var _event_order: Array[String] = []
 
 
 func _init() -> void:
@@ -27,6 +29,7 @@ func _init() -> void:
 	_register_chefs()
 	_register_relics()
 	_register_customers()
+	_register_events()
 
 
 func _make_dish(cfg: Dictionary) -> V2Types.DishDef:
@@ -392,6 +395,8 @@ func _register_chefs() -> void:
 	c1.starter_cell_kind = V2Types.CellKind.HASTE
 	c1.starter_dishes = ["mini_stove", "croissant_bridge"]
 	c1.passive_desc = "自带2格疾风烤盘；战斗中每累计叠加 5 层🔥炙烤，立即发射 1 发 20 美味火球！"
+	c1.ult_name = "炽焰爆炒"
+	c1.ult_desc = "净化全部凉掉与霜冻，获得 +6 层炙烤，连射 3 发焦糖火球，且 3.5 秒内全体料理 0 耗火候！"
 	c1.portrait_path = "res://assets/sprites/chefs/bobo.png"
 	_chefs[c1.id] = c1
 	_chef_order.append(c1.id)
@@ -405,6 +410,8 @@ func _register_chefs() -> void:
 	c2.starter_cell_kind = V2Types.CellKind.SWEET
 	c2.starter_dishes = ["strawberry_mochi", "cream_puff"]
 	c2.passive_desc = "自带2格糖霜托盘；每吸收 22 点护盾即反击 22 美味值并获得 1 层🍀幸运（单次受击最多触发 2 次）！"
+	c2.ult_name = "圣霜甜盾"
+	c2.ult_desc = "立刻获得高额甜蜜护盾、恢复 18 口碑与 +4 层幸运，并引爆当前护盾 75% 转化为反击美味！"
 	c2.portrait_path = "res://assets/sprites/chefs/lulu.png"
 	_chefs[c2.id] = c2
 	_chef_order.append(c2.id)
@@ -418,6 +425,8 @@ func _register_chefs() -> void:
 	c3.starter_cell_kind = V2Types.CellKind.FORTUNE
 	c3.starter_dishes = ["lucky_taiyaki", "vanilla_pod"]
 	c3.passive_desc = "开局多 +4 金币且每关首次刷新免费；每持有 8 金币全队美味伤害 +8%（最高 +48%）！"
+	c3.ult_name = "金雨满堂"
+	c3.ult_desc = "撒出漫天金币雨！依据持有金币砸出必爆巨额美味冲击，并立刻额外掉落 +3 战中金币！"
 	c3.portrait_path = "res://assets/sprites/chefs/afu.png"
 	_chefs[c3.id] = c3
 	_chef_order.append(c3.id)
@@ -448,53 +457,53 @@ func _register_customers() -> void:
 	var defs: Array[Dictionary] = [
 		{
 			"stage": 1, "id": "pudding_slime", "name": "布丁史莱姆", "boss": false,
-			"cd": 3.8, "atk": 15.0, "chill": 0, "shield": 10.0,
+			"cd": 3.8, "atk": 15.0, "chill": 0, "shield": 12.0,
 			"skill_id": "", "desc": "软萌食客：每隔 3.8s 轻轻催一次单，轻松热身！",
 		},
 		{
 			"stage": 2, "id": "mochi_hamster", "name": "团子仓鼠", "boss": false,
-			"cd": 3.5, "atk": 22.0, "chill": 0, "shield": 25.0,
-			"skill_id": "", "desc": "爱囤食物的小仓鼠：催单时会鼓起 25 点小挑剔盾。",
+			"cd": 3.5, "atk": 24.0, "chill": 0, "shield": 28.0,
+			"skill_id": "", "desc": "爱囤食物的小仓鼠：催单时会鼓起 28 点小挑剔盾。",
 		},
 		{
 			"stage": 3, "id": "sweet_cat_boss", "name": "嗜甜猫团子", "boss": true,
-			"cd": 3.2, "atk": 30.0, "chill": 2, "shield": 48.0,
-			"skill_id": "picky_chill", "desc": "挑食 Boss：每次嫌弃会施加 2 层🧊凉掉减速并生成 48 点挑剔盾！",
+			"cd": 3.1, "atk": 34.0, "chill": 2, "shield": 62.0,
+			"skill_id": "picky_chill", "desc": "挑食首领：每 2 次催单霜冻随机 2 件料理 3.5s（减速 55%，炙烤可融冰）并叠 62 盾！",
 		},
 		{
 			"stage": 4, "id": "cloud_sheep", "name": "云朵绵羊", "boss": false,
-			"cd": 3.1, "atk": 36.0, "chill": 1, "shield": 68.0,
-			"skill_id": "", "desc": "软绵绵却很挑口感：每次催单吹出 1 层凉风并叠 68 盾。",
+			"cd": 3.0, "atk": 42.0, "chill": 1, "shield": 85.0,
+			"skill_id": "", "desc": "软绵绵却很挑口感：每次催单吹出 1 层凉风并叠 85 盾。",
 		},
 		{
 			"stage": 5, "id": "caramel_bear", "name": "焦糖小熊", "boss": false,
-			"cd": 2.8, "atk": 54.0, "chill": 2, "shield": 120.0,
-			"skill_id": "", "desc": "食量渐大的大胃小熊，催单节奏更快！",
+			"cd": 2.75, "atk": 62.0, "chill": 2, "shield": 145.0,
+			"skill_id": "", "desc": "食量渐大的大胃小熊，催单节奏更快、盾更厚！",
 		},
 		{
 			"stage": 6, "id": "ember_dragon_boss", "name": "喷火小幼龙", "boss": true,
-			"cd": 2.6, "atk": 72.0, "chill": 3, "shield": 190.0,
-			"skill_id": "dragon_roar", "desc": "挑食 Boss：高频咆哮猛扣口碑并叠 190 盾，考验爆发与护盾！",
+			"cd": 2.55, "atk": 82.0, "chill": 3, "shield": 230.0,
+			"skill_id": "dragon_roar", "desc": "挑食首领：饱食过半触发【龙息咆哮】，清 5 层炙烤、砸出重击并立刻叠 140 蓝盾！",
 		},
 		{
 			"stage": 7, "id": "starlight_unicorn", "name": "星空独角兽", "boss": false,
-			"cd": 2.6, "atk": 84.0, "chill": 3, "shield": 250.0,
+			"cd": 2.5, "atk": 96.0, "chill": 3, "shield": 300.0,
 			"skill_id": "", "desc": "高贵食客：自带厚重星光挑剔盾，推荐融合传说大菜破防！",
 		},
 		{
 			"stage": 8, "id": "sweet_cat_boss", "name": "皇家猫团子·真", "boss": true,
-			"cd": 2.4, "atk": 102.0, "chill": 4, "shield": 340.0,
-			"skill_id": "royal_chill", "desc": "精英 Boss：强力 4 层🧊冰冷挑剔，急需炽热烘焙或传说融合破局！",
+			"cd": 2.35, "atk": 116.0, "chill": 4, "shield": 400.0,
+			"skill_id": "royal_chill", "desc": "精英首领：蓝盾存续期间每受击 3 次反弹 1 层凉掉，急需爆发破盾或必杀破局！",
 		},
 		{
 			"stage": 9, "id": "caramel_bear", "name": "美食评审熊", "boss": false,
-			"cd": 2.3, "atk": 118.0, "chill": 3, "shield": 430.0,
+			"cd": 2.25, "atk": 134.0, "chill": 4, "shield": 510.0,
 			"skill_id": "", "desc": "严苛的米其林评审员，全维度检验你的背包构筑！",
 		},
 		{
 			"stage": 10, "id": "cake_dragon_boss", "name": "大胃王蛋糕龙", "boss": true,
-			"cd": 2.1, "atk": 142.0, "chill": 5, "shield": 580.0,
-			"skill_id": "final_feast", "desc": "终极 Boss：终极食神考验！高频猛击+580盾+5层凉掉，用满编传说大菜喂饱它！",
+			"cd": 2.05, "atk": 158.0, "chill": 5, "shield": 660.0,
+			"skill_id": "final_feast", "desc": "终极首领：饱食过半进入【暴食二阶段】提速 18% 并叠 280 盾，但受暴击伤害 +25%！",
 		},
 	]
 	for i: int in range(defs.size()):
@@ -594,29 +603,288 @@ func get_all_relic_ids() -> Array[String]:
 	return _relic_order.duplicate()
 
 
-func get_customer_for_stage(stage: int) -> V2Types.CustomerDef:
+func _register_events() -> void:
+	var raw_events: Array[Dictionary] = [
+		{
+			"id": "stove_upgrade",
+			"title": "铁匠灶台改造师",
+			"subtitle": "便当盘功能格升级",
+			"story": "一位戴着护目镜的烘焙工匠敲开了后厨门，愿意趁打烊间隙把你的普通暖木格改造成魔法功能格！",
+			"accent": "bakery",
+			"options": [
+				{"id": "upgrade_2_free", "title": "免费改造 2 格", "desc": "将盘面 2 格普通暖木格随机升格为疾风/糖霜/聚宝格。", "tag": "免费", "cost": 0},
+				{"id": "upgrade_3_paid", "title": "精工改造 3 格", "desc": "花费 4 金，一口气将 3 格暖木格升格为高级功能格！", "tag": "-4金", "cost": 4},
+				{"id": "take_gold", "title": "婉拒并收下小费", "desc": "暂不改造，直接领取 +5 金币充实货架预算。", "tag": "+5金", "cost": 0},
+			],
+		},
+		{
+			"id": "midnight_market",
+			"title": "深夜秘密食材摊",
+			"subtitle": "稀有货源限时淘货",
+			"story": "月光下推着小木车的神秘商贩掀开餐布，里面摆着平时商店难得一见的顶级食材！",
+			"accent": "fortune",
+			"options": [
+				{"id": "buy_epic_half", "title": "4金盲抽史诗料理", "desc": "花费 4 金直接获得 1 件随机史诗料理（原价 8 金，自动落盘或入备菜区）！", "tag": "-4金", "cost": 4},
+				{"id": "free_rare", "title": "免费试吃稀有料理", "desc": "不花一分钱，随机带走 1 件当前阶段可用的稀有料理。", "tag": "免费", "cost": 0},
+				{"id": "free_reroll_gold", "title": "换取熟客代金券", "desc": "获得 +4 金币，且本轮获得 1 次免费商店刷新！", "tag": "+4金+刷新", "cost": 0},
+			],
+		},
+		{
+			"id": "warm_regular",
+			"title": "暖心熟客回访",
+			"subtitle": "口碑修复与补给",
+			"story": "之前光顾过的老食客专程送来感谢信和手作花束，整个烘焙屋都暖洋洋的！",
+			"accent": "dessert",
+			"options": [
+				{"id": "heal_heart", "title": "收下五星好评", "desc": "立刻恢复 +1 颗口碑红心（若红心已满，改为领取 +10 金币）！", "tag": "+1红心", "cost": 0},
+				{"id": "next_shield", "title": "甜品祝福护盾", "desc": "下一场战斗开局自带 +42 点甜蜜护盾，稳扛高压挑食！", "tag": "下关+42盾", "cost": 0},
+				{"id": "take_tip", "title": "收下丰厚小费", "desc": "立刻获得 +7 金币，快速凑齐下一道传说融合。", "tag": "+7金", "cost": 0},
+			],
+		},
+		{
+			"id": "chef_whetstone",
+			"title": "传世厨神磨刀石",
+			"subtitle": "永久强化招牌料理",
+			"story": "你在旧橱柜深处找到一块散发焦糖香气的磨刀石，用它打磨的厨具能永久提升料理风味！",
+			"accent": "spice",
+			"options": [
+				{"id": "buff_two", "title": "均衡打磨 2 件料理", "desc": "使盘面随机 2 件料理永久 +6 美味值（融合也能完整继承）！", "tag": "2件永久+6伤", "cost": 0},
+				{"id": "buff_ace", "title": "极致强化王牌主菜", "desc": "使盘面星级/价值最高的 1 件料理永久 +12 美味值！", "tag": "王牌永久+12伤", "cost": 0},
+				{"id": "sell_stone", "title": "转卖给收藏家", "desc": "立刻获得 +6 金币，直接去商店扩充阵型。", "tag": "+6金", "cost": 0},
+			],
+		},
+		{
+			"id": "fusion_cauldron",
+			"title": "神秘融合坩埚",
+			"subtitle": "传说融合加速器",
+			"story": "一口咕嘟冒泡的黄金坩埚出现在料理台中央，仿佛在呼唤两件食材碰撞出奇迹！",
+			"accent": "legend",
+			"options": [
+				{"id": "fuse_or_gift", "title": "启动黄金坩埚", "desc": "立刻免费催熟盘面全部金色融合线；若暂无融合线，则赠你 1 件可与当前盘面融合的配方素材！", "tag": "融合/送素材", "cost": 0},
+				{"id": "heat_luck_buff", "title": "汲取坩埚余温", "desc": "下一场战斗开局自带 +5 层炙烤与 +3 层幸运！", "tag": "下关强Buff", "cost": 0},
+				{"id": "skim_gold", "title": "捞取锅底金币", "desc": "稳妥捞出 +6 金币收入囊中。", "tag": "+6金", "cost": 0},
+			],
+		},
+		{
+			"id": "michelin_bet",
+			"title": "米其林暗访赌局",
+			"subtitle": "高风险换高回报",
+			"story": "戴着高帽的神秘评审向你下战书：敢不敢接下加量订单，赢下额外主厨秘技？",
+			"accent": "spice",
+			"options": [
+				{"id": "accept_bet", "title": "接下加量赌约！", "desc": "下一关食客饱食度 +25%，但你立刻额外进入一次【主厨秘技 3 选 1】！", "tag": "立刻选秘技", "cost": 0},
+				{"id": "half_bet", "title": "先付 5 金买秘籍", "desc": "花费 5 金稳妥换取 +10 美味给王牌料理 + 下关开战 3 层幸运。", "tag": "-5金强强化", "cost": 5},
+				{"id": "decline_bet", "title": "稳健经营为上", "desc": "婉拒赌约，安稳领取 +5 金币继续运营。", "tag": "+5金", "cost": 0},
+			],
+		},
+		{
+			"id": "spice_jar",
+			"title": "时光调味罐",
+			"subtitle": "战前秘制调料",
+			"story": "架子上三只发光的玻璃调味罐微微震动，撒一点就能让下一场对局火力全开！",
+			"accent": "bakery",
+			"options": [
+				{"id": "stam_boost", "title": "猛火浓缩油", "desc": "下一场战斗火候回复速度 +0.85/秒 且上限 +2.0，高频连射绝不卡火！", "tag": "下关强回能", "cost": 0},
+				{"id": "crit_spice", "title": "星光椒盐粉", "desc": "下一场战斗开局自带 +5 层幸运（+25%暴击）并给食客先挂 6 层辛香！", "tag": "下关暴击灼烧", "cost": 0},
+				{"id": "sell_jars", "title": "打包卖掉调味罐", "desc": "稳稳换取 +6 金币投入商店运营。", "tag": "+6金", "cost": 0},
+			],
+		},
+		{
+			"id": "pouch_workshop",
+			"title": "便当工坊特惠",
+			"subtitle": "格子袋扩容专场",
+			"story": "木工师傅刚做好一批崭新的便当功能格，愿意优先送给手艺最好的主厨！",
+			"accent": "dessert",
+			"options": [
+				{"id": "free_pouch", "title": "免费领随机格子袋", "desc": "立刻免费获得 1 个可用功能格子袋并进入拼装（若盘面已满改为 +9 金）！", "tag": "免费拼袋", "cost": 0},
+				{"id": "liquidation", "title": "高价清仓备菜区", "desc": "将备菜区全部料理按 150% 高价收购（若备菜区为空则保底 +6 金）！", "tag": "150%收购", "cost": 0},
+				{"id": "take_coins", "title": "直接领工坊补贴", "desc": "领取 +5 金币，并获得 1 次免费刷新商店机会。", "tag": "+5金+刷新", "cost": 0},
+			],
+		},
+	]
+	for raw: Dictionary in raw_events:
+		var ev := V2Types.KitchenEventDef.new()
+		ev.id = str(raw["id"])
+		ev.title = str(raw["title"])
+		ev.subtitle = str(raw["subtitle"])
+		ev.story = str(raw["story"])
+		ev.accent_key = str(raw["accent"])
+		var opts: Array = raw["options"] as Array
+		for o_raw_v: Variant in opts:
+			var o_raw: Dictionary = o_raw_v as Dictionary
+			var opt := V2Types.KitchenEventOption.new()
+			opt.id = str(o_raw["id"])
+			opt.title = str(o_raw["title"])
+			opt.desc = str(o_raw["desc"])
+			opt.tag = str(o_raw["tag"])
+			opt.gold_cost = int(o_raw["cost"])
+			ev.options.append(opt)
+		_events[ev.id] = ev
+		_event_order.append(ev.id)
+
+
+func get_event(id: String) -> V2Types.KitchenEventDef:
+	if _events.has(id):
+		return _events[id] as V2Types.KitchenEventDef
+	return null
+
+
+func get_all_event_ids() -> Array[String]:
+	return _event_order.duplicate()
+
+
+func get_all_events() -> Array[V2Types.KitchenEventDef]:
+	var out: Array[V2Types.KitchenEventDef] = []
+	for eid: String in _event_order:
+		out.append(_events[eid] as V2Types.KitchenEventDef)
+	return out
+
+
+static func get_ascension_def(level: int) -> Dictionary:
+	var lv: int = clampi(level, 0, V2Types.MAX_ASCENSION)
+	match lv:
+		1:
+			return {
+				"level": 1, "name": "1★ 挑剔食客",
+				"short": "饱食+18% · 蓝盾+20%",
+				"desc": "食客胃口与挑剔盾全面提升（饱食+18%、蓝盾+20%），厨神星收益 +20%。",
+				"hunger_mult": 1.18, "atk_mult": 1.0, "shield_mult": 1.20,
+				"max_hearts": 5, "start_chill": 0, "reroll_extra": 0, "consolation_delta": 0,
+				"frenzy_sec": V2Types.FRENZY_START_SEC, "star_mult": 1.20,
+			}
+		2:
+			return {
+				"level": 2, "name": "2★ 严苛口碑",
+				"short": "4红心 · 催单+15%",
+				"desc": "继承 1★；初始与上限红心降至 4 颗，食客催单伤害 +15%，厨神星收益 +40%。",
+				"hunger_mult": 1.18, "atk_mult": 1.15, "shield_mult": 1.20,
+				"max_hearts": 4, "start_chill": 0, "reroll_extra": 0, "consolation_delta": 0,
+				"frenzy_sec": V2Types.FRENZY_START_SEC, "star_mult": 1.40,
+			}
+		3:
+			return {
+				"level": 3, "name": "3★ 冰霜厨房",
+				"short": "开战2凉掉 · Boss强化",
+				"desc": "继承 2★；每场开战自带 2 层凉掉且 4 大 Boss 机制全面增强，厨神星收益 +60%。",
+				"hunger_mult": 1.24, "atk_mult": 1.18, "shield_mult": 1.28,
+				"max_hearts": 4, "start_chill": 2, "reroll_extra": 0, "consolation_delta": 0,
+				"frenzy_sec": V2Types.FRENZY_START_SEC, "star_mult": 1.60,
+			}
+		4:
+			return {
+				"level": 4, "name": "4★ 物价飞涨",
+				"short": "刷新+1金 · 安慰-2金",
+				"desc": "继承 3★；商店基础刷新 +1 金且败北安慰金 -2 金，考验极致运营，厨神星收益 +85%。",
+				"hunger_mult": 1.28, "atk_mult": 1.22, "shield_mult": 1.32,
+				"max_hearts": 4, "start_chill": 2, "reroll_extra": 1, "consolation_delta": -2,
+				"frenzy_sec": V2Types.FRENZY_START_SEC, "star_mult": 1.85,
+			}
+		5:
+			return {
+				"level": 5, "name": "5★ 终极米其林",
+				"short": "饱食+38% · 15s狂热",
+				"desc": "终极厨王试炼！饱食 +38%、攻击 +30%、蓝盾 +40% 且 15 秒提前进入狂热，厨神星收益 +120%！",
+				"hunger_mult": 1.38, "atk_mult": 1.30, "shield_mult": 1.40,
+				"max_hearts": 4, "start_chill": 2, "reroll_extra": 1, "consolation_delta": -2,
+				"frenzy_sec": V2Types.ASC5_FRENZY_START_SEC, "star_mult": 2.20,
+			}
+		_:
+			return {
+				"level": 0, "name": "0★ 常规营业",
+				"short": "标准难度 · 5颗红心",
+				"desc": "标准 10 关主线与 4 大 Boss 机制挑战；通关后解锁 1★ 米其林进阶难度！",
+				"hunger_mult": 1.0, "atk_mult": 1.0, "shield_mult": 1.0,
+				"max_hearts": 5, "start_chill": 0, "reroll_extra": 0, "consolation_delta": 0,
+				"frenzy_sec": V2Types.FRENZY_START_SEC, "star_mult": 1.0,
+			}
+
+
+static func get_status_encyclopedia(status_key: String) -> Dictionary:
+	match status_key:
+		"heat":
+			return {
+				"title": "炙烤（全队加速）",
+				"formula": "每 1 层使全体料理冷却速度 +3%（上限 +150%）。",
+				"tip": "烘焙料理可高频叠层；触发带炙烤的料理还能加速融化 Boss 霜冻；波波每叠 5 层发射焦糖火球！",
+			}
+		"sweet":
+			return {
+				"title": "甜蜜（甜品增伤）",
+				"formula": "每 1 层使所有【甜品】流派料理每次触发额外 +1.5 基础美味值。",
+				"tip": "甜品料理常同步叠加护盾与甜蜜，搭配露露护盾反击流越打越疼！",
+			}
+		"spice":
+			return {
+				"title": "辛香（灼烧持续伤害）",
+				"formula": "挂在食客身上：每 1.5 秒造成「层数 × 2.5」美味灼烧伤害（并减少 1 层）。",
+				"tip": "红油辣椒碟、金箔糖霜星与传说辣锅可直接按当前层数 2.2×～3.5× 瞬间引爆巨额伤害！",
+			}
+		"luck":
+			return {
+				"title": "幸运（暴击率提升）",
+				"formula": "基础暴击率 8%，每 1 层幸运额外 +5% 暴击率（最高 90%），默认暴击倍率 1.75×。",
+				"tip": "搭配秘技【星厨暴击】可将暴击倍率提升至 2.10×，轻松炸出满屏金红暴击大字！",
+			}
+		"chill":
+			return {
+				"title": "凉掉（负面减速）",
+				"formula": "食客挑食施加的减益：每 1 层使全体料理减速 -4%（上限 -45%）。",
+				"tip": "迷你烘焙炉、可颂酥桥、魔法铸铁锅与波波必杀技均可主动驱散凉掉层数！",
+			}
+		"gold":
+			return {
+				"title": "招财（战中掉金）",
+				"formula": "战斗中由招财料理、聚宝木盒或阿福必杀产出的金币，战后 100% 计入钱包并吃利息！",
+				"tip": "每持有 10 金过关 +1 利息（上限 +5，秘技可提至 +8）；阿福持有金币越高全队伤害越猛！",
+			}
+		_:
+			return {"title": "状态说明", "formula": "战斗实时状态。", "tip": ""}
+
+
+func get_customer_for_stage(stage: int, ascension: int = 0) -> V2Types.CustomerDef:
 	var s: int = maxi(1, stage)
+	var asc_def: Dictionary = get_ascension_def(ascension)
+	var h_mult: float = float(asc_def.get("hunger_mult", 1.0))
+	var atk_mult: float = float(asc_def.get("atk_mult", 1.0))
+	var sh_mult: float = float(asc_def.get("shield_mult", 1.0))
+
+	var base_c: V2Types.CustomerDef = null
 	if s <= _customers.size():
-		return _customers[s - 1]
+		var src: V2Types.CustomerDef = _customers[s - 1]
+		base_c = V2Types.CustomerDef.new()
+		base_c.stage = src.stage
+		base_c.id = src.id
+		base_c.display_name = src.display_name
+		base_c.is_boss = src.is_boss
+		base_c.target_hunger = roundf(src.target_hunger * h_mult)
+		base_c.attack_cd = src.attack_cd
+		base_c.attack_damage = roundf(src.attack_damage * atk_mult)
+		base_c.chill_per_attack = src.chill_per_attack
+		base_c.shield_per_attack = roundf(src.shield_per_attack * sh_mult)
+		base_c.boss_skill_id = src.boss_skill_id
+		base_c.boss_skill_desc = src.boss_skill_desc
+		base_c.sprite_path = src.sprite_path
+		return base_c
+
+	# Endless mode (Stage 11+): scale smoothly from Stage 10 baseline (fixing v1.0.0 drop-off bug!)
+	var k: int = s - _customers.size()
 	var tpl: V2Types.CustomerDef = _customers[posmod(s - 1, _customers.size())]
+	var s10: V2Types.CustomerDef = _customers[_customers.size() - 1]
 	var e := V2Types.CustomerDef.new()
 	e.stage = s
 	e.id = tpl.id
-	e.display_name = "%s · 无尽%d" % [tpl.display_name, s - _customers.size()]
+	e.display_name = "%s · 无尽%d" % [tpl.display_name, k]
 	e.is_boss = tpl.is_boss
 	e.boss_skill_id = tpl.boss_skill_id
 	e.boss_skill_desc = tpl.boss_skill_desc
 	e.sprite_path = tpl.sprite_path
-	var h: float = STAGE_HUNGERS[STAGE_HUNGERS.size() - 1]
-	var atk: float = tpl.attack_damage
-	var sh: float = tpl.shield_per_attack
-	for _k: int in range(s - _customers.size()):
-		h *= ENDLESS_HUNGER_FACTOR
-		atk *= 1.12
-		sh *= 1.18
+
+	var h: float = s10.target_hunger * pow(ENDLESS_HUNGER_FACTOR, float(k)) * h_mult
+	var atk: float = s10.attack_damage * pow(1.11, float(k)) * atk_mult
+	var sh: float = s10.shield_per_attack * pow(1.15, float(k)) * sh_mult
 	e.target_hunger = roundf(h)
-	e.attack_cd = maxf(2.2, tpl.attack_cd - float(s - _customers.size()) * 0.06)
+	e.attack_cd = maxf(1.65, s10.attack_cd - float(k) * 0.04)
 	e.attack_damage = roundf(atk)
-	e.chill_per_attack = tpl.chill_per_attack
+	e.chill_per_attack = s10.chill_per_attack + int(k / 3)
 	e.shield_per_attack = roundf(sh)
 	return e

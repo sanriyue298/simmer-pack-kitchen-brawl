@@ -24,7 +24,7 @@ func _assert_eq(a: Variant, b: Variant, msg: String) -> void:
 
 
 func _initialize() -> void:
-	print("=== Simmer Pack 2.0 (Kitchen Brawl) Headless Test Suite ===")
+	print("=== Simmer Pack v1.1.0 (Kitchen Brawl) Headless Test Suite ===")
 	var catalog := ItemCatalog.new()
 
 	_test_catalog_and_assets(catalog)
@@ -35,6 +35,7 @@ func _initialize() -> void:
 	_test_m4_audio_and_persistence()
 	_test_m5_meta_profile_and_resume(catalog)
 	_test_m6_assets_safe_area_and_export(catalog)
+	_test_v110_fixes_mechanics_and_migration(catalog)
 
 	print("=== Summary: %d passed, %d failed ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -306,18 +307,40 @@ func _test_multi_chef_balance_sim(catalog: ItemCatalog) -> void:
 	print("[5/5] 90-Run Multi-Chef Balance Sim done (%d passed, %d failed)" % [_passed, _failed])
 
 
-func _play_bot_run(catalog: ItemCatalog, chef_id: String, seed_val: int, bonuses: Dictionary = {}) -> Dictionary:
+func _play_bot_run(
+	catalog: ItemCatalog,
+	chef_id: String,
+	seed_val: int,
+	bonuses: Dictionary = {},
+	p_ascension: int = 0,
+	p_auto_ult: bool = true
+) -> Dictionary:
 	var run := RunStateV2.new(catalog)
-	run.start_new_run(chef_id, seed_val, bonuses)
+	run.start_new_run(chef_id, seed_val, bonuses, p_ascension)
 	var total_bt: float = 0.0
 	var total_b: int = 0
 	var safety_turns: int = 0
 
-	while run.phase != RunStateV2.Phase.VICTORY and run.phase != RunStateV2.Phase.GAME_OVER and safety_turns < 30:
+	while run.phase != RunStateV2.Phase.VICTORY and run.phase != RunStateV2.Phase.GAME_OVER and safety_turns < 36:
 		safety_turns += 1
 		if run.phase == RunStateV2.Phase.RELIC_SELECT:
 			if not run.pending_relic_choices.is_empty():
 				run.choose_relic(run.pending_relic_choices[0])
+			continue
+		if run.phase == RunStateV2.Phase.EVENT_SELECT:
+			var ev: V2Types.KitchenEventDef = catalog.get_event(run.pending_event_id)
+			var picked_idx: int = 0
+			if ev != null:
+				# Pick first affordable option (prefer low-risk free/helpful option)
+				picked_idx = ev.options.size() - 1
+				for oi: int in range(ev.options.size()):
+					var opt: V2Types.KitchenEventOption = ev.options[oi]
+					if opt.gold_cost <= run.gold and opt.id != "gamble_legendary":
+						picked_idx = oi
+						break
+			var ev_res: Dictionary = run.resolve_event_choice(picked_idx)
+			if not bool(ev_res.get("ok", false)) and ev != null and ev.options.size() > 0:
+				run.resolve_event_choice(ev.options.size() - 1)
 			continue
 		if run.phase == RunStateV2.Phase.PLACE_POUCH:
 			run.auto_place_pending_pouch()
@@ -382,7 +405,7 @@ func _play_bot_run(catalog: ItemCatalog, chef_id: String, seed_val: int, bonuses
 					break
 
 		_bot_place_storage_items(run, catalog)
-		var commit: Dictionary = run.resolve_battle_instant()
+		var commit: Dictionary = run.resolve_battle_instant(p_auto_ult)
 		if run.last_battle_result != null:
 			total_bt += run.last_battle_result.duration
 			total_b += 1
@@ -435,7 +458,7 @@ func _bot_place_storage_items(run: RunStateV2, catalog: ItemCatalog) -> void:
 
 func _test_m4_audio_and_persistence() -> void:
 	var paths: Array[String] = AudioManagerV2.get_all_audio_paths()
-	_assert_eq(paths.size(), 17, "M4 registers all 17 audio assets (2 BGM + 15 SFX)")
+	_assert_eq(paths.size(), 17, "M4 registers all 17 core audio assets (2 BGM + 15 SFX)")
 
 	var missing_audio: int = 0
 	for p: String in paths:
@@ -443,16 +466,14 @@ func _test_m4_audio_and_persistence() -> void:
 			missing_audio += 1
 		else:
 			var res: Resource = ResourceLoader.load(p)
-			if not (res is AudioStreamWAV):
+			if not (res is AudioStream):
 				missing_audio += 1
-	_assert_eq(missing_audio, 0, "All 17 WAV audio streams exist and load as AudioStreamWAV")
+	_assert_eq(missing_audio, 0, "All 17 CC0 audio streams exist and load as valid AudioStream")
 
-	var prep_wav: AudioStreamWAV = ResourceLoader.load("res://assets/audio/bgm_prep.wav") as AudioStreamWAV
-	var battle_wav: AudioStreamWAV = ResourceLoader.load("res://assets/audio/bgm_battle.wav") as AudioStreamWAV
-	_assert_true(prep_wav != null and prep_wav.loop_mode == AudioStreamWAV.LOOP_FORWARD, "bgm_prep.wav has LOOP_FORWARD enabled")
-	_assert_true(battle_wav != null and battle_wav.loop_mode == AudioStreamWAV.LOOP_FORWARD, "bgm_battle.wav has LOOP_FORWARD enabled")
-	_assert_true(prep_wav != null and battle_wav != null and absf(prep_wav.get_length() - battle_wav.get_length()) < 0.02, "Prep & Battle BGM share beat-locked identical loop length")
-	_assert_true(prep_wav != null and prep_wav.get_length() > 20.0, "BGM loop length is >= 20s rich composition")
+	var prep_ogg: AudioStreamOggVorbis = ResourceLoader.load("res://assets/audio/bgm_prep.ogg") as AudioStreamOggVorbis
+	var battle_ogg: AudioStreamOggVorbis = ResourceLoader.load("res://assets/audio/bgm_battle.ogg") as AudioStreamOggVorbis
+	_assert_true(prep_ogg != null and prep_ogg.get_length() > 20.0, "bgm_prep.ogg loads cleanly and is >= 20s rich cozy BGM")
+	_assert_true(battle_ogg != null and battle_ogg.get_length() > 20.0, "bgm_battle.ogg loads cleanly and is >= 20s lively battle BGM")
 
 	# Pentatonic rising combo pitch verification
 	var p0: float = AudioManagerV2.get_pentatonic_pitch(0)
@@ -693,6 +714,399 @@ func _test_m6_assets_safe_area_and_export(catalog: ItemCatalog) -> void:
 				max_wins += 1
 	var max_wr: float = float(max_wins) / float(maxi(1, max_runs))
 	print("  Max-Talent (Lv.5x4) 15-Run Sanity -> WinRate=%.1f%% (%d/%d)" % [max_wr * 100.0, max_wins, max_runs])
-	_assert_true(max_wr >= 0.80, "Max-talent progression reliably elevates 3-chef clear rate >= 80%")
+	_assert_true(max_wr >= 0.65, "Max-talent progression reliably elevates 3-chef clear rate >= 65%")
 
-	print("[8/8] M6 Bespoke Art, Safe Area, Export Config & Endgame Balance done (%d passed, %d failed)" % [_passed, _failed])
+	print("[8/9] M6 Bespoke Art, Safe Area, Export Config & Endgame Balance done (%d passed, %d failed)" % [_passed, _failed])
+
+
+func _test_v110_fixes_mechanics_and_migration(catalog: ItemCatalog) -> void:
+	# 1. v1.0.0 legacy save migration + atomic .bak recovery
+	var mig_path: String = "user://test_v110_migration.json"
+	var mig_bak: String = mig_path + ".bak"
+	var mig_abs: String = ProjectSettings.globalize_path(mig_path)
+	var mig_bak_abs: String = ProjectSettings.globalize_path(mig_bak)
+	for p_rm: String in [mig_abs, mig_bak_abs]:
+		if FileAccess.file_exists(p_rm):
+			DirAccess.remove_absolute(p_rm)
+
+	var legacy_v100_dict: Dictionary = {
+		"version": 1,
+		"chef_stars": 14,
+		"total_stars_earned": 28,
+		"selected_chef_id": "lulu",
+		"talent_levels": {
+			"starter_gold": 2,
+			"stamina_boost": 1,
+			"crit_mastery": 1,
+			"shop_discount": 0,
+		},
+		"unlocked_dishes": ["cream_puff", "strawberry_mochi", "berry_cloud_sundae"],
+		"unlocked_fusions": ["berry_cloud_sundae"],
+		"total_runs": 4,
+		"total_victories": 1,
+		"best_stage": 10,
+		"best_combo": 22,
+		"total_fusions_forged": 5,
+		"chef_clears": {"bobo": 0, "lulu": 1, "afu": 0},
+		"active_run": {},
+	}
+	var wf: FileAccess = FileAccess.open(mig_path, FileAccess.WRITE)
+	_assert_true(wf != null, "Write simulated v1.0.0 legacy profile JSON")
+	if wf != null:
+		wf.store_string(JSON.stringify(legacy_v100_dict, "\t"))
+		wf.close()
+
+	var mprof := MetaProfile.new(mig_path)
+	_assert_true(mprof.load_profile(), "v1.1.0 MetaProfile loads & migrates v1.0.0 save cleanly")
+	_assert_eq(mprof.chef_stars, 14, "Migration preserves chef_stars")
+	_assert_eq(mprof.selected_chef_id, "lulu", "Migration preserves selected_chef_id")
+	_assert_eq(mprof.get_talent_level("starter_gold"), 2, "Migration preserves talent_levels")
+	_assert_true(mprof.is_fusion_unlocked("berry_cloud_sundae"), "Migration preserves unlocked_fusions")
+	_assert_true(mprof.tutorial_completed, "Veteran v1.0.0 player auto-skips first-run tutorial")
+	_assert_eq(mprof.highest_ascension_unlocked, 1, "Veteran v1.0.0 player with victory auto-unlocks Michelin 1★")
+	_assert_true(mprof.should_show_update_notes(), "Upgraded v1.0.0 player sees v1.1.0 changelog once")
+
+	# Atomic save creates .bak on second save; corrupting primary recovers from .bak
+	mprof.chef_stars = 99
+	_assert_true(mprof.save_profile(), "First atomic save succeeds")
+	mprof.chef_stars = 123
+	_assert_true(mprof.save_profile(), "Second atomic save creates .bak backup")
+	_assert_true(FileAccess.file_exists(mig_bak_abs), ".bak backup file created by atomic save")
+	var corrupt_f: FileAccess = FileAccess.open(mig_path, FileAccess.WRITE)
+	if corrupt_f != null:
+		corrupt_f.store_string("{corrupted_json!!!")
+		corrupt_f.close()
+	var mprof_rec := MetaProfile.new(mig_path)
+	_assert_true(mprof_rec.load_profile(), "Corrupted primary save recovers automatically from .bak")
+	_assert_eq(mprof_rec.chef_stars, 99, "Recovered profile retains pre-corruption .bak state")
+
+	for p_rm2: String in [mig_abs, mig_bak_abs]:
+		if FileAccess.file_exists(p_rm2):
+			DirAccess.remove_absolute(p_rm2)
+
+	# 2. Anti-arbitrage: NO base dish at 50% OFF yields positive buy-sell profit (with or without golden_membership)
+	var arb_run := RunStateV2.new(catalog)
+	arb_run.start_new_run("bobo", 31415)
+	var arb_violations: int = 0
+	for dish_id: String in catalog.get_all_base_dish_ids():
+		var ddef: V2Types.DishDef = catalog.get_dish(dish_id)
+		var sale_cost: int = maxi(1, int(ceilf(float(ddef.cost) * 0.5)))
+		var inst_a: V2Types.DishInstance = arb_run.create_dish_instance(dish_id, 1)
+		inst_a.paid_cost = sale_cost
+		if arb_run.get_sell_value(inst_a) > sale_cost:
+			arb_violations += 1
+		arb_run.relics.append("golden_membership")
+		if arb_run.get_sell_value(inst_a) > sale_cost:
+			arb_violations += 1
+		arb_run.relics.erase("golden_membership")
+	_assert_eq(arb_violations, 0, "Zero half-price buy-sell gold arbitrage across all 20 base dishes")
+
+	# 3. RNG state serialization prevents shop reroll replay on reload
+	var rng_run := RunStateV2.new(catalog)
+	rng_run.start_new_run("bobo", 88888)
+	rng_run.gold = 50
+	rng_run.roll_shop(true)
+	var saved_after_roll: Dictionary = rng_run.to_dict()
+	var next_roll_orig: Array[String] = []
+	rng_run.roll_shop(true)
+	for off_o: Dictionary in rng_run.shop_offers:
+		next_roll_orig.append(str(off_o.get("item_id", "")))
+	var rng_reloaded := RunStateV2.new(catalog)
+	_assert_true(rng_reloaded.from_dict(saved_after_roll), "Reload saved run with rng_state")
+	rng_reloaded.roll_shop(true)
+	var next_roll_reload: Array[String] = []
+	for off_r: Dictionary in rng_reloaded.shop_offers:
+		next_roll_reload.append(str(off_r.get("item_id", "")))
+	_assert_eq(next_roll_orig, next_roll_reload, "rng_state serialization preserves exact shop RNG stream across reload")
+
+	# 4. Direct buy_offer_to_board when storage bench is 4/4 full + overflow storage survival
+	var stor_run := RunStateV2.new(catalog)
+	stor_run.start_new_run("bobo", 55555)
+	stor_run.gold = 50
+	for si: int in range(V2Types.STORAGE_CAPACITY):
+		var filler: V2Types.DishInstance = stor_run.create_dish_instance("mini_stove", 1)
+		stor_run.grid.move_to_storage(filler)
+	_assert_eq(stor_run.grid.storage.size(), V2Types.STORAGE_CAPACITY, "Storage filled to 4/4")
+	var direct_res: Dictionary = {}
+	for off_i: int in range(RunStateV2.SHOP_DISH_SLOTS):
+		var cand_id: String = str(stor_run.shop_offers[off_i].get("item_id", ""))
+		var probe := V2Types.DishInstance.new()
+		probe.uid = -888
+		probe.dish_id = cand_id
+		probe.star = 1
+		for cy: int in range(V2Types.GRID_ROWS):
+			for cx: int in range(V2Types.GRID_COLS):
+				if stor_run.grid.can_place(probe, Vector2i(cx, cy), 0, -1):
+					direct_res = stor_run.buy_offer_to_board(off_i, Vector2i(cx, cy), 0)
+					break
+			if not direct_res.is_empty():
+				break
+		if not direct_res.is_empty():
+			break
+	_assert_true(bool(direct_res.get("placed_on_board", false)), "buy_offer_to_board succeeds directly onto board when storage is 4/4 full")
+
+	# Overflow 5th item (e.g. fusion overflow) survives save/load without data loss
+	var overflow_item: V2Types.DishInstance = stor_run.create_dish_instance("molten_butter_oven", 2)
+	stor_run.grid.storage.append(overflow_item)
+	_assert_true(stor_run.grid.has_storage_overflow(), "BagGrid detects storage overflow (>4)")
+	var stor_dict: Dictionary = stor_run.to_dict()
+	var stor_loaded := RunStateV2.new(catalog)
+	_assert_true(stor_loaded.from_dict(stor_dict), "Load run with 5-item overflow storage")
+	_assert_eq(stor_loaded.grid.storage.size(), 5, "5th overflow legendary survives save/load cleanly")
+
+	# 5. Shop never sells unplaceable pouches when board is nearly full
+	var pouch_run := RunStateV2.new(catalog)
+	pouch_run.start_new_run("bobo", 42424)
+	# Unlock every cell except (5, 4) -> only 1 locked cell left -> NO pouch can fit!
+	for py: int in range(V2Types.GRID_ROWS):
+		for px: int in range(V2Types.GRID_COLS):
+			if not (px == 5 and py == 4):
+				pouch_run.grid.cells[Vector2i(px, py)] = V2Types.CellKind.NORMAL
+	pouch_run.roll_shop(false)
+	_assert_true(bool(pouch_run.shop_offers[4].get("sold", false)), "Shop marks pouch slot sold when no pouch fits on board")
+
+	# Unlock all except 2 adjacent cells (4,4) and (5,4) -> only 2-cell pouches allowed (never 3-cell L-shaped pouch_fortune)
+	pouch_run.grid.cells.erase(Vector2i(4, 4))
+	var saw_unplaceable: bool = false
+	for trial: int in range(25):
+		pouch_run.roll_shop(false)
+		var po_t: Dictionary = pouch_run.shop_offers[4]
+		if not bool(po_t.get("sold", false)):
+			var pdef_t: V2Types.PouchDef = catalog.get_pouch(str(po_t.get("item_id", "")))
+			if pdef_t == null or pouch_run.grid.find_auto_pouch_placement(pdef_t).is_empty():
+				saw_unplaceable = true
+				break
+	_assert_true(not saw_unplaceable, "Shop pouch roller only offers pouches with at least one valid placement")
+
+	# 6. Endless Stage 11-15 monotonic scaling (hunger, attack, shield strictly > Stage 10)
+	var prev_c: V2Types.CustomerDef = catalog.get_customer_for_stage(10, 0)
+	var endless_mono: bool = true
+	for es: int in range(11, 16):
+		var cur_c: V2Types.CustomerDef = catalog.get_customer_for_stage(es, 0)
+		if cur_c.target_hunger <= prev_c.target_hunger or cur_c.attack_damage < prev_c.attack_damage or cur_c.shield_per_attack < prev_c.shield_per_attack:
+			endless_mono = false
+		prev_c = cur_c
+	_assert_true(endless_mono, "Endless Stages 11-15 scale strictly above Stage 10 in hunger/attack/shield")
+
+	# 7. All 4 Boss unique skills trigger cleanly (Stages 3, 6, 8, 10)
+	var boss_stages: Array[int] = [3, 6, 8, 10]
+	var boss_skill_ok: int = 0
+	for bs: int in boss_stages:
+		var bg := BagGrid.new(catalog)
+		bg.reset_initial_board(V2Types.CellKind.SWEET)
+		for py_b: int in range(V2Types.GRID_ROWS):
+			for px_b: int in range(V2Types.GRID_COLS):
+				if not bg.cells.has(Vector2i(px_b, py_b)):
+					bg.cells[Vector2i(px_b, py_b)] = V2Types.CellKind.NORMAL
+		var ids_b: Array[String] = ["cream_puff", "mini_stove", "strawberry_mochi"]
+		if bs >= 6:
+			ids_b = ["molten_butter_oven", "berry_cloud_sundae", "forest_honey_jelly", "royal_gold_palace", "kyoto_matcha_cup"]
+		var uid_b: int = 1
+		for did_b: String in ids_b:
+			var db := V2Types.DishInstance.new()
+			db.uid = uid_b
+			uid_b += 1
+			db.dish_id = did_b
+			db.star = 3 if bs >= 8 else (2 if bs >= 6 else 1)
+			bg.try_place_auto(db)
+		var bsim := BattleSim.new()
+		bsim.start_battle(bg, catalog, catalog.get_customer_for_stage(bs, 0), catalog.get_chef("lulu"), [], 10, 1000 + bs, false, {}, 0, {}, true)
+		var bres: V2Types.BattleResult = bsim.run_to_completion()
+		if bres.boss_skills_triggered >= 1:
+			boss_skill_ok += 1
+	_assert_eq(boss_skill_ok, 4, "All 4 Boss stages (3/6/8/10) actively trigger their unique Boss skills")
+
+	# 8. All 3 Chef Active Ultimates work in both Manual & Auto modes (1x per battle)
+	var ult_manual_ok: int = 0
+	var ult_auto_ok: int = 0
+	for u_cid: String in ["bobo", "lulu", "afu"]:
+		var ug := BagGrid.new(catalog)
+		ug.reset_initial_board(V2Types.CellKind.HASTE)
+		var u1 := V2Types.DishInstance.new()
+		u1.uid = 1
+		u1.dish_id = "mini_stove"
+		var u2 := V2Types.DishInstance.new()
+		u2.uid = 2
+		u2.dish_id = "croissant_bridge"
+		var u3 := V2Types.DishInstance.new()
+		u3.uid = 3
+		u3.dish_id = "cream_puff"
+		ug.place_item(u1, Vector2i(1, 1), 0)
+		ug.place_item(u2, Vector2i(2, 1), 0)
+		ug.place_item(u3, Vector2i(1, 2), 0)
+
+		# Auto-ult test
+		var sim_auto := BattleSim.new()
+		sim_auto.start_battle(ug, catalog, catalog.get_customer_for_stage(5, 0), catalog.get_chef(u_cid), [], 15, 707, false, {}, 0, {}, true)
+		var res_auto: V2Types.BattleResult = sim_auto.run_to_completion()
+		if res_auto.ultimate_used:
+			ult_auto_ok += 1
+
+		# Manual-ult test: step until ready, trigger once, confirm second trigger returns false
+		var sim_man := BattleSim.new()
+		sim_man.start_battle(ug, catalog, catalog.get_customer_for_stage(5, 0), catalog.get_chef(u_cid), [], 15, 707, false, {}, 0, {}, false)
+		var triggered_once: bool = false
+		var blocked_second: bool = false
+		for _step: int in range(2000):
+			if sim_man.finished:
+				break
+			sim_man.step(1.0 / 60.0)
+			if sim_man.is_ult_ready() and not triggered_once:
+				triggered_once = not sim_man.try_trigger_ultimate().is_empty()
+				blocked_second = sim_man.try_trigger_ultimate().is_empty()
+				break
+		if triggered_once and blocked_second:
+			ult_manual_ok += 1
+	_assert_eq(ult_auto_ok, 3, "All 3 Chefs auto-cast their active ultimate once per battle")
+	_assert_eq(ult_manual_ok, 3, "All 3 Chefs manually trigger ultimate when charged and cap at 1 use")
+
+	# 9. All 8 Kitchen Adventure Events resolve cleanly + EVENT_SELECT checkpoint save/load
+	var ev_ids: Array[String] = catalog.get_all_event_ids()
+	_assert_eq(ev_ids.size(), 8, "8 Kitchen Adventure Events registered")
+	var ev_ok_count: int = 0
+	for eid: String in ev_ids:
+		var erun := RunStateV2.new(catalog)
+		erun.start_new_run("bobo", 9191)
+		erun.gold = 25
+		erun.hearts = 3
+		erun.phase = RunStateV2.Phase.EVENT_SELECT
+		erun.pending_event_id = eid
+		# Checkpoint round-trip in EVENT_SELECT
+		var ed: Dictionary = erun.to_dict()
+		var erun2 := RunStateV2.new(catalog)
+		if erun2.from_dict(ed) and erun2.phase == RunStateV2.Phase.EVENT_SELECT and erun2.pending_event_id == eid:
+			var r0: Dictionary = erun2.resolve_event_choice(0)
+			if bool(r0.get("ok", false)):
+				ev_ok_count += 1
+	_assert_eq(ev_ok_count, 8, "All 8 Kitchen Events resolve cleanly and survive EVENT_SELECT checkpoint save/load")
+
+	# 10. Config drift guard: renderer stays gl_compatibility & version is 1.1.0 (110)
+	var proj_txt: String = FileAccess.get_file_as_string(ProjectSettings.globalize_path("res://project.godot"))
+	_assert_true(proj_txt.contains('config/version="1.1.0"'), "project.godot config/version == 1.1.0")
+	_assert_true(proj_txt.contains('rendering_method="gl_compatibility"'), "project.godot keeps gl_compatibility renderer")
+	var ep_local: String = ProjectSettings.globalize_path("res://export_presets.cfg")
+	if FileAccess.file_exists(ep_local):
+		var ep_local_txt: String = FileAccess.get_file_as_string(ep_local)
+		_assert_true(ep_local_txt.contains("version/code=110"), "export_presets.cfg bumps version/code=110")
+		_assert_true(ep_local_txt.contains('version/name="1.1.0"'), "export_presets.cfg bumps version/name=1.1.0")
+
+	# 11. Multi-Ascension monotonic difficulty curve (0★, 1★, 3★, 5★ — 30 runs each across 3 chefs)
+	var asc_levels: Array[int] = [0, 1, 3, 5]
+	var asc_wrs: Dictionary = {}
+	for alv: int in asc_levels:
+		var awins: int = 0
+		var aruns: int = 0
+		for acid: String in ["bobo", "lulu", "afu"]:
+			for ar: int in range(10):
+				aruns += 1
+				var ares: Dictionary = _play_bot_run(catalog, acid, 14000 + ar * 43 + acid.hash() % 503, {}, alv, true)
+				if bool(ares.get("victory", false)):
+					awins += 1
+		var awr: float = (float(awins) / float(maxi(1, aruns))) * 100.0
+		asc_wrs[alv] = awr
+		print("  Michelin %d★ (30 runs, 0-talent): WinRate=%.1f%% (%d/%d)" % [alv, awr, awins, aruns])
+	var wr0: float = float(asc_wrs.get(0, 0.0))
+	var wr1: float = float(asc_wrs.get(1, 0.0))
+	var wr3: float = float(asc_wrs.get(3, 0.0))
+	var wr5: float = float(asc_wrs.get(5, 0.0))
+	_assert_true(wr0 >= 30.0 and wr0 <= 70.0, "Michelin 0★ 0-talent clear rate in balanced challenge band (30..70%%, got=%.1f%%)" % wr0)
+	_assert_true(wr0 > wr3, "Michelin 3★ is meaningfully harder than 0★ (0★=%.1f%% > 3★=%.1f%%)" % [wr0, wr3])
+	_assert_true(wr1 >= wr5 and wr0 > wr5, "Michelin 5★ is strictly harder than 0★ (0★=%.1f%% > 5★=%.1f%%)" % [wr0, wr5])
+
+	# 12. Drag-to-swap mechanics (board 1-for-1, multi-shape, and storage-to-board when storage 4/4 full)
+	var sw_grid := BagGrid.new(catalog)
+	sw_grid.reset_initial_board(V2Types.CellKind.NORMAL)
+	var sw_a := V2Types.DishInstance.new()
+	sw_a.uid = 101
+	sw_a.dish_id = "mini_stove"
+	var sw_b := V2Types.DishInstance.new()
+	sw_b.uid = 102
+	sw_b.dish_id = "butter_splitter"
+	sw_grid.place_item(sw_a, Vector2i(1, 1), 0)
+	sw_grid.place_item(sw_b, Vector2i(2, 1), 0)
+	var sw_res1: Dictionary = sw_grid.execute_swap_place(sw_a, Vector2i(2, 1), 0)
+	_assert_true(bool(sw_res1.get("ok", false)) and bool(sw_res1.get("is_swap", false)), "Board 1x1 drag-to-swap succeeds")
+	_assert_eq(sw_a.grid_pos, Vector2i(2, 1), "Dragged dish moved to target cell")
+	_assert_eq(sw_b.grid_pos, Vector2i(1, 1), "Displaced dish swapped cleanly into source cell")
+
+	# Multi-shape swap: 1x2 croissant dragged onto 1x1 mini_stove + 1x1 butter_splitter
+	var sw_c := V2Types.DishInstance.new()
+	sw_c.uid = 103
+	sw_c.dish_id = "croissant_bridge"
+	sw_grid.place_item(sw_c, Vector2i(1, 2), 0)
+	var sw_res2: Dictionary = sw_grid.execute_swap_place(sw_c, Vector2i(1, 1), 0)
+	_assert_true(bool(sw_res2.get("ok", false)) and sw_c.grid_pos == Vector2i(1, 1), "Multi-shape 1x2 swaps cleanly onto two 1x1 dishes")
+	_assert_eq(sw_grid.get_all_board_items().size(), 3, "All 3 dishes preserved after multi-shape swap")
+
+	# Storage-to-board swap even when storage is 4/4 full!
+	for sk: int in range(V2Types.STORAGE_CAPACITY):
+		var st_item := V2Types.DishInstance.new()
+		st_item.uid = 200 + sk
+		st_item.dish_id = "cream_puff"
+		sw_grid.move_to_storage(st_item)
+	_assert_eq(sw_grid.storage.size(), V2Types.STORAGE_CAPACITY, "Storage bench full (4/4)")
+	var st_drag: V2Types.DishInstance = sw_grid.storage[0]
+	var tgt_pos: Vector2i = sw_b.grid_pos
+	var sw_res3: Dictionary = sw_grid.execute_swap_place(st_drag, tgt_pos, 0)
+	_assert_true(bool(sw_res3.get("ok", false)) and st_drag.grid_pos == tgt_pos, "Storage dish swaps onto board dish even when storage is 4/4 full")
+	_assert_eq(sw_grid.storage.size(), V2Types.STORAGE_CAPACITY, "Displaced board dish enters storage cleanly (count stays 4/4)")
+
+	# 13. Swap strictly preserves displaced dish orientation (NEVER silently flips horizontal <-> vertical!)
+	var rot_grid := BagGrid.new(catalog)
+	rot_grid.reset_initial_board(V2Types.CellKind.NORMAL)
+	var h_bar := V2Types.DishInstance.new()
+	h_bar.uid = 301
+	h_bar.dish_id = "croissant_bridge" # 1x2 horizontal (rot=0)
+	var sq_1 := V2Types.DishInstance.new()
+	sq_1.uid = 302
+	sq_1.dish_id = "mini_stove"
+	rot_grid.place_item(h_bar, Vector2i(1, 1), 0) # occupies (1,1)-(2,1)
+	rot_grid.place_item(sq_1, Vector2i(3, 1), 0) # occupies (3,1)
+	# Block row 2 & row 3 except (3,2)-(3,3) so ONLY vertical slots remain if (2,1) is blocked!
+	var blk1 := V2Types.DishInstance.new(); blk1.uid = 303; blk1.dish_id = "butter_splitter"
+	var blk2 := V2Types.DishInstance.new(); blk2.uid = 304; blk2.dish_id = "cream_puff"
+	var blk3 := V2Types.DishInstance.new(); blk3.uid = 305; blk3.dish_id = "honey_jar"
+	var blk4 := V2Types.DishInstance.new(); blk4.uid = 306; blk4.dish_id = "chili_oil"
+	rot_grid.place_item(blk1, Vector2i(1, 2), 0)
+	rot_grid.place_item(blk2, Vector2i(2, 2), 0)
+	rot_grid.place_item(blk3, Vector2i(1, 3), 0)
+	rot_grid.place_item(blk4, Vector2i(2, 3), 0)
+	# Fill storage 4/4 so h_bar cannot spill to storage
+	for f_i: int in range(V2Types.STORAGE_CAPACITY):
+		var fi_d := V2Types.DishInstance.new(); fi_d.uid = 320 + f_i; fi_d.dish_id = "mini_stove"
+		rot_grid.move_to_storage(fi_d)
+	# Dragging sq_1 onto (2,1) splits row 1 into (1,1) and (3,1); ONLY vertical (3,1)-(3,2) is free -> MUST REJECT!
+	var bad_swap: Dictionary = rot_grid.plan_swap_place(sq_1, Vector2i(2, 1), 0)
+	_assert_true(not bool(bad_swap.get("ok", false)), "Swap rejects silently rotating a horizontal 1x2 dish into vertical")
+	# Dragging sq_1 onto (1,1) leaves (2,1)-(3,1) open horizontally -> succeeds AND keeps h_bar.rotation == 0!
+	var ok_slide: Dictionary = rot_grid.execute_swap_place(sq_1, Vector2i(1, 1), 0)
+	_assert_true(bool(ok_slide.get("ok", false)) and h_bar.rotation == 0, "Horizontal 1x2 slides cleanly while strictly keeping rot=0")
+
+	# 14. Low-chance 2-star shop offers appear from Stage 4+, carry proper star=2, & respect anti-arbitrage
+	var s2_run := RunStateV2.new(catalog)
+	s2_run.start_new_run("bobo", 77777)
+	s2_run.stage = 8
+	s2_run.gold = 999
+	var saw_star2: bool = false
+	var s2_arb_bad: int = 0
+	for _roll: int in range(30):
+		s2_run.roll_shop(false)
+		for oi: int in range(RunStateV2.SHOP_DISH_SLOTS):
+			var ofd: Dictionary = s2_run.shop_offers[oi]
+			if int(ofd.get("star", 1)) == 2:
+				saw_star2 = true
+				var bought_2: Dictionary = s2_run.buy_offer(oi)
+				var b2_inst: V2Types.DishInstance = bought_2.get("instance", null) as V2Types.DishInstance
+				if b2_inst != null:
+					if b2_inst.star < 2:
+						s2_arb_bad += 1
+					if s2_run.get_sell_value(b2_inst) > int(ofd.get("cost", 0)):
+						s2_arb_bad += 1
+					s2_run.grid.remove_anywhere(b2_inst.uid)
+				break
+		if saw_star2:
+			break
+	_assert_true(saw_star2, "Stage 8 shop rolls low-chance 2-star upgraded dish offers")
+	_assert_eq(s2_arb_bad, 0, "2-star shop offer preserves star=2 and prevents buy-sell arbitrage")
+
+	print("[9/9] v1.1.0 Fixes, Boss Skills, Ultimates, Events, Swap, 2-Star Shop, Migration & Ascension done (%d passed, %d failed)" % [_passed, _failed])

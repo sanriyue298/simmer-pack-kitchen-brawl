@@ -44,8 +44,12 @@ const STORAGE_CAPACITY: int = 4
 const MAX_STAR: int = 3
 const MAX_HEARTS: int = 5
 const MAX_STORY_STAGE: int = 10
+const MAX_ASCENSION: int = 5
 const FRENZY_START_SEC: float = 18.0
+const ASC5_FRENZY_START_SEC: float = 15.0
 const MAX_BATTLE_SEC: float = 45.0
+const BOSS_FROST_DURATION: float = 3.5
+const ULTIMATE_MAX_CHARGE: float = 100.0
 
 const ORTHO_DIRS: Array[Vector2i] = [
 	Vector2i(0, -1),
@@ -209,6 +213,7 @@ class DishInstance extends RefCounted:
 	var rotation: int = 0
 	var grid_pos: Vector2i = Vector2i(-1, -1)
 	var perm_dmg_bonus: float = 0.0
+	var paid_cost: int = -1 # -1 = legacy save / starter / merged / fused
 
 	func star_scale() -> float:
 		if star <= 1:
@@ -225,6 +230,7 @@ class DishInstance extends RefCounted:
 		c.rotation = rotation
 		c.grid_pos = grid_pos
 		c.perm_dmg_bonus = perm_dmg_bonus
+		c.paid_cost = paid_cost
 		return c
 
 	func to_dict() -> Dictionary:
@@ -236,6 +242,7 @@ class DishInstance extends RefCounted:
 			"grid_x": grid_pos.x,
 			"grid_y": grid_pos.y,
 			"perm_dmg_bonus": perm_dmg_bonus,
+			"paid_cost": paid_cost,
 		}
 
 	static func from_dict(d: Dictionary) -> DishInstance:
@@ -246,6 +253,7 @@ class DishInstance extends RefCounted:
 		inst.rotation = posmod(int(d.get("rotation", 0)), 4)
 		inst.grid_pos = Vector2i(int(d.get("grid_x", -1)), int(d.get("grid_y", -1)))
 		inst.perm_dmg_bonus = float(d.get("perm_dmg_bonus", 0.0))
+		inst.paid_cost = int(d.get("paid_cost", -1))
 		return inst
 
 
@@ -283,6 +291,8 @@ class ChefDef extends RefCounted:
 	var starter_cell_kind: int = CellKind.HASTE
 	var starter_dishes: Array[String] = []
 	var passive_desc: String = ""
+	var ult_name: String = ""
+	var ult_desc: String = ""
 	var portrait_path: String = ""
 
 
@@ -291,6 +301,23 @@ class RelicDef extends RefCounted:
 	var display_name: String = ""
 	var rarity: int = Rarity.RARE
 	var description: String = ""
+
+
+class KitchenEventOption extends RefCounted:
+	var id: String = ""
+	var title: String = ""
+	var desc: String = ""
+	var tag: String = ""
+	var gold_cost: int = 0
+
+
+class KitchenEventDef extends RefCounted:
+	var id: String = ""
+	var title: String = ""
+	var subtitle: String = ""
+	var story: String = ""
+	var accent_key: String = "bakery"
+	var options: Array[KitchenEventOption] = []
 
 
 class CustomerDef extends RefCounted:
@@ -346,5 +373,7 @@ class BattleResult extends RefCounted:
 	var max_combo: int = 0
 	var total_crits: int = 0
 	var frenzy_reached: bool = false
+	var ultimate_used: bool = false
+	var boss_skills_triggered: int = 0
 	var item_stats: Array[ItemBattleStat] = []
 	var events: Array[BattleEvent] = []

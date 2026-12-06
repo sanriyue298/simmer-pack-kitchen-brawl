@@ -566,7 +566,10 @@ func _draw_detail_panel(f_bold: Font, f_reg: Font) -> void:
 		if def.stamina_gain > 0.0:
 			stat_parts.append("回能 +%.2f" % def.stamina_gain)
 		if def.base_damage > 0.0:
-			stat_parts.append("美味 %.0f%s" % [def.base_damage, ("×%d" % def.hit_count) if def.hit_count > 1 else ""])
+			if def.hit_count > 1:
+				stat_parts.append("总美味 %.0f(%d×%.0f)" % [def.base_damage, def.hit_count, def.base_damage / float(def.hit_count)])
+			else:
+				stat_parts.append("美味 %.0f" % def.base_damage)
 		if def.shield_gain > 0.0:
 			stat_parts.append("护盾 +%.0f" % def.shield_gain)
 		if def.gold_gain > 0:

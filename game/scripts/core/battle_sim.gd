@@ -10,6 +10,8 @@ var customer: V2Types.CustomerDef
 var chef: V2Types.ChefDef
 var relics: Array[String] = []
 var meta_bonuses: Dictionary = {}
+var battle_modifiers: Dictionary = {}
+var ascension_level: int = 0
 var held_gold: int = 0
 var commit_growth: bool = false
 
@@ -20,6 +22,7 @@ var elapsed: float = 0.0
 var finished: bool = false
 var won: bool = false
 var frenzy_active: bool = false
+var frenzy_start_sec: float = V2Types.FRENZY_START_SEC
 
 var chef_max_hp: float = 100.0
 var chef_hp: float = 100.0
@@ -45,6 +48,19 @@ var max_combo: int = 0
 var total_crits: int = 0
 var gold_earned: int = 0
 
+# Chef active ultimate (1 use per battle, manual click OR persistent auto-cast toggle)
+var ult_charge: float = 0.0
+var ult_used: bool = false
+var auto_ult_enabled: bool = false
+var _bobo_free_stam_timer: float = 0.0
+
+# Boss unique mechanics state
+var boss_skills_triggered: int = 0
+var boss_phase2_active: bool = false
+var frozen_uids: Dictionary = {} # uid -> remaining_sec
+var _boss_atk_count: int = 0
+var _boss_shield_hit_counter: int = 0
+
 # Chef passive accumulators
 var _bobo_heat_accum: int = 0
 var _lulu_shield_absorbed: float = 0.0
@@ -66,7 +82,10 @@ func start_battle(
 	p_held_gold: int,
 	p_seed: int = 1,
 	p_commit_growth: bool = false,
-	p_meta_bonuses: Dictionary = {}
+	p_meta_bonuses: Dictionary = {},
+	p_ascension: int = 0,
+	p_battle_modifiers: Dictionary = {},
+	p_auto_ult: bool = false
 ) -> void:
 	grid = p_grid
 	catalog = p_catalog
@@ -74,23 +93,28 @@ func start_battle(
 	chef = p_chef
 	relics = p_relics.duplicate()
 	meta_bonuses = p_meta_bonuses.duplicate(true)
+	battle_modifiers = p_battle_modifiers.duplicate(true)
+	ascension_level = clampi(p_ascension, 0, V2Types.MAX_ASCENSION)
 	held_gold = maxi(0, p_held_gold)
 	commit_growth = p_commit_growth
+	auto_ult_enabled = p_auto_ult
 	rng.seed = maxi(1, p_seed)
 
+	var asc_def: Dictionary = ItemCatalog.get_ascension_def(ascension_level)
 	elapsed = 0.0
 	finished = false
 	won = false
 	frenzy_active = false
+	frenzy_start_sec = float(asc_def.get("frenzy_sec", V2Types.FRENZY_START_SEC))
 
 	var stage_num: int = customer.stage if customer != null else 1
 	chef_max_hp = 95.0 + float(stage_num - 1) * 12.0
 	chef_hp = chef_max_hp
-	chef_shield = 0.0
+	chef_shield = maxf(0.0, float(battle_modifiers.get("bonus_shield", 0.0)))
 
-	var stam_max_bonus: float = maxf(0.0, float(meta_bonuses.get("stamina_max_bonus", 0.0)))
-	var stam_regen_bonus: float = maxf(0.0, float(meta_bonuses.get("stamina_regen_bonus", 0.0)))
-	var start_luck_bonus: int = maxi(0, int(meta_bonuses.get("start_luck_bonus", 0)))
+	var stam_max_bonus: float = maxf(0.0, float(meta_bonuses.get("stamina_max_bonus", 0.0))) + maxf(0.0, float(battle_modifiers.get("bonus_stam_max", 0.0)))
+	var stam_regen_bonus: float = maxf(0.0, float(meta_bonuses.get("stamina_regen_bonus", 0.0))) + maxf(0.0, float(battle_modifiers.get("bonus_stam_regen", 0.0)))
+	var start_luck_bonus: int = maxi(0, int(meta_bonuses.get("start_luck_bonus", 0))) + maxi(0, int(battle_modifiers.get("bonus_luck", 0)))
 
 	max_stamina = (8.0 if relics.has("stamina_spring") else 6.0) + stam_max_bonus
 	stamina = max_stamina * 0.75
@@ -102,16 +126,26 @@ func start_battle(
 	customer_atk_timer = 0.0
 	customer_atk_cd = customer.attack_cd if customer != null else 4.2
 
-	heat_stacks = 0
+	heat_stacks = maxi(0, int(battle_modifiers.get("bonus_heat", 0)))
 	sweet_stacks = 0
-	spice_stacks = 0
+	spice_stacks = maxi(0, int(battle_modifiers.get("bonus_enemy_spice", 0)))
 	luck_stacks = (4 if relics.has("crit_feast") else 0) + start_luck_bonus
-	chill_stacks = 0
+	chill_stacks = maxi(0, int(asc_def.get("start_chill", 0)))
 
 	combo_count = 0
 	max_combo = 0
 	total_crits = 0
 	gold_earned = 0
+
+	ult_charge = 0.0
+	ult_used = false
+	_bobo_free_stam_timer = 0.0
+
+	boss_skills_triggered = 0
+	boss_phase2_active = false
+	frozen_uids.clear()
+	_boss_atk_count = 0
+	_boss_shield_hit_counter = 0
 
 	_bobo_heat_accum = 0
 	_lulu_shield_absorbed = 0.0
@@ -222,14 +256,40 @@ func get_item_cd_ratio(uid: int) -> float:
 	return clampf(float(e["cd_timer"]) / base_cd, 0.0, 1.0)
 
 
+func get_item_frost_ratio(uid: int) -> float:
+	if not frozen_uids.has(uid):
+		return 0.0
+	return clampf(float(frozen_uids[uid]) / V2Types.BOSS_FROST_DURATION, 0.0, 1.0)
+
+
+func get_ult_ratio() -> float:
+	return clampf(ult_charge / V2Types.ULTIMATE_MAX_CHARGE, 0.0, 1.0)
+
+
+func is_ult_ready() -> bool:
+	return (not finished) and (not ult_used) and ult_charge >= V2Types.ULTIMATE_MAX_CHARGE
+
+
+func set_auto_ult_enabled(enabled: bool) -> void:
+	auto_ult_enabled = enabled
+
+
+func try_trigger_ultimate() -> Array[V2Types.BattleEvent]:
+	var evs: Array[V2Types.BattleEvent] = []
+	if not is_ult_ready():
+		return evs
+	_execute_chef_ultimate(evs)
+	return evs
+
+
 func get_customer_atk_ratio() -> float:
 	return clampf(customer_atk_timer / maxf(0.2, customer_atk_cd), 0.0, 1.0)
 
 
 func get_frenzy_mult() -> float:
-	if elapsed <= V2Types.FRENZY_START_SEC:
+	if elapsed <= frenzy_start_sec:
 		return 1.0
-	return 1.0 + (elapsed - V2Types.FRENZY_START_SEC) * 0.12
+	return 1.0 + (elapsed - frenzy_start_sec) * 0.12
 
 
 func step(dt: float) -> Array[V2Types.BattleEvent]:
@@ -238,9 +298,32 @@ func step(dt: float) -> Array[V2Types.BattleEvent]:
 		return frame_events
 
 	elapsed += dt
+	if _bobo_free_stam_timer > 0.0:
+		_bobo_free_stam_timer = maxf(0.0, _bobo_free_stam_timer - dt)
+
+	# Decay Boss frost timers on dishes
+	if not frozen_uids.is_empty():
+		var expired: Array[int] = []
+		for fuid_v: Variant in frozen_uids.keys():
+			var fuid: int = int(fuid_v)
+			var rem: float = float(frozen_uids[fuid]) - dt
+			if rem <= 0.0:
+				expired.append(fuid)
+			else:
+				frozen_uids[fuid] = rem
+		for fuid: int in expired:
+			frozen_uids.erase(fuid)
+
+	# Passive Chef Ultimate charge (ready in ~6-8s)
+	if not ult_used:
+		ult_charge = minf(V2Types.ULTIMATE_MAX_CHARGE, ult_charge + dt * 9.0)
+		if auto_ult_enabled and is_ult_ready():
+			_execute_chef_ultimate(frame_events)
+			if finished:
+				return frame_events
 
 	# 1. Check overtime frenzy onset
-	if not frenzy_active and elapsed >= V2Types.FRENZY_START_SEC:
+	if not frenzy_active and elapsed >= frenzy_start_sec:
 		frenzy_active = true
 		var fev := _make_event("frenzy_start", -1, "", 0.0, false, "大快朵颐狂热期！全场加速加伤！")
 		frame_events.append(fev)
@@ -263,7 +346,7 @@ func step(dt: float) -> Array[V2Types.BattleEvent]:
 	# 4. Compute dynamic global haste modifier from Heat & Chill
 	var heat_haste: float = minf(1.50, float(heat_stacks) * 0.03)
 	var chill_slow: float = minf(0.45, float(chill_stacks) * 0.04)
-	var frenzy_haste: float = 1.0 + (0.04 * maxf(0.0, elapsed - V2Types.FRENZY_START_SEC))
+	var frenzy_haste: float = 1.0 + (0.04 * maxf(0.0, elapsed - frenzy_start_sec))
 
 	# 5. Advance each dish cooldown & fire when ready
 	for i: int in range(_entries.size()):
@@ -271,24 +354,32 @@ func step(dt: float) -> Array[V2Types.BattleEvent]:
 			return frame_events
 		var e: Dictionary = _entries[i]
 		var def: V2Types.DishDef = e["def"] as V2Types.DishDef
+		var uid: int = int(e["uid"])
 		var static_haste: float = float(e["static_haste"])
 		var speed_mult: float = maxf(0.35, (1.0 + static_haste + heat_haste - chill_slow) * frenzy_haste)
+		if frozen_uids.has(uid):
+			speed_mult *= 0.45
 		var base_cd: float = float(e["base_cd"])
 		var cd_timer: float = float(e["cd_timer"]) + dt * speed_mult
 		var stall_cd: float = maxf(0.0, float(e["stall_cd"]) - dt)
 
+		var effective_stam_cost: float = 0.0 if _bobo_free_stam_timer > 0.0 else def.stamina_cost
 		if cd_timer >= base_cd:
-			if stamina >= def.stamina_cost:
-				stamina -= def.stamina_cost
+			if stamina >= effective_stam_cost:
+				stamina -= effective_stam_cost
 				cd_timer -= base_cd
 				_fire_dish(e, frame_events)
+				if not ult_used and not finished:
+					ult_charge = minf(V2Types.ULTIMATE_MAX_CHARGE, ult_charge + 3.5)
+					if auto_ult_enabled and is_ult_ready():
+						_execute_chef_ultimate(frame_events)
 			else:
 				cd_timer = base_cd
 				if stall_cd <= 0.0:
 					stall_cd = 0.65
-					var stat: V2Types.ItemBattleStat = _stat_by_uid[int(e["uid"])] as V2Types.ItemBattleStat
+					var stat: V2Types.ItemBattleStat = _stat_by_uid[uid] as V2Types.ItemBattleStat
 					stat.stamina_stalls += 1
-					var sev := _make_event("stamina_stall", int(e["uid"]), def.id, 0.0, false, "火候不足")
+					var sev := _make_event("stamina_stall", uid, def.id, 0.0, false, "火候不足")
 					frame_events.append(sev)
 
 		e["cd_timer"] = cd_timer
@@ -299,7 +390,7 @@ func step(dt: float) -> Array[V2Types.BattleEvent]:
 		return frame_events
 
 	# 6. Customer counter-attack timer
-	customer_atk_timer += dt * (1.0 + 0.05 * maxf(0.0, elapsed - V2Types.FRENZY_START_SEC))
+	customer_atk_timer += dt * (1.0 + 0.05 * maxf(0.0, elapsed - frenzy_start_sec))
 	if customer_atk_timer >= customer_atk_cd:
 		customer_atk_timer -= customer_atk_cd
 		_fire_customer_attack(frame_events)
@@ -332,6 +423,8 @@ func build_result() -> V2Types.BattleResult:
 	res.max_combo = max_combo
 	res.total_crits = total_crits
 	res.frenzy_reached = frenzy_active
+	res.ultimate_used = ult_used
+	res.boss_skills_triggered = boss_skills_triggered
 	res.events = _all_events.duplicate()
 
 	var stats: Array[V2Types.ItemBattleStat] = []
@@ -370,6 +463,18 @@ func _fire_dish(e: Dictionary, out_events: Array[V2Types.BattleEvent]) -> void:
 	# Status gains
 	if def.heat_gain > 0:
 		_add_heat(def.heat_gain, out_events)
+		# Heat melts Boss frost on board dishes!
+		if not frozen_uids.is_empty():
+			var melted: Array[int] = []
+			for fuid_v: Variant in frozen_uids.keys():
+				var fuid: int = int(fuid_v)
+				var rem: float = float(frozen_uids[fuid]) - 1.0
+				if rem <= 0.0:
+					melted.append(fuid)
+				else:
+					frozen_uids[fuid] = rem
+			for fuid: int in melted:
+				frozen_uids.erase(fuid)
 	if def.sweet_gain > 0:
 		sweet_stacks += def.sweet_gain
 	if def.luck_gain > 0:
@@ -422,6 +527,8 @@ func _fire_dish(e: Dictionary, out_events: Array[V2Types.BattleEvent]) -> void:
 		crit_chance += float(held_gold + gold_earned) * def.crit_bonus_per_gold
 	crit_chance = clampf(crit_chance, 0.0, 0.90)
 	var crit_mult: float = 2.10 if relics.has("crit_feast") else 1.75
+	if boss_phase2_active and customer != null and customer.boss_skill_id == "final_feast":
+		crit_mult += 0.25
 
 	var hits: int = maxi(1, def.hit_count)
 	var per_hit_base: float = raw_dmg / float(hits)
@@ -473,6 +580,7 @@ func _apply_tasty_damage(
 	note: String = ""
 ) -> V2Types.BattleEvent:
 	var remaining: float = maxf(0.0, amount)
+	var hit_shield: bool = (customer_shield > 0.5)
 	if customer_shield > 0.0:
 		var absorbed: float = minf(customer_shield, remaining)
 		customer_shield -= absorbed
@@ -482,6 +590,50 @@ func _apply_tasty_damage(
 	var ev := _make_event(kind, source_uid, dish_id, amount, is_crit, note)
 	out_events.append(ev)
 
+	# Boss skill: royal_chill (reflects 1 Chill every 3rd [or 2nd at 3★+] dish hit while shield holds)
+	if hit_shield and kind == "dish_trigger" and customer != null and customer.boss_skill_id == "royal_chill" and not finished:
+		_boss_shield_hit_counter += 1
+		var threshold: int = 2 if ascension_level >= 3 else 3
+		if _boss_shield_hit_counter >= threshold:
+			_boss_shield_hit_counter = 0
+			chill_stacks += 1
+			boss_skills_triggered += 1
+			var bev := _make_event("boss_skill", -1, customer.id, 0.0, false, "皇家冰盾反震! 凉掉 +1")
+			bev.status_id = V2Types.Status.CHILL
+			bev.status_delta = 1
+			out_events.append(bev)
+
+	# Boss 50% Hunger Phase Skills: dragon_roar & final_feast
+	if not boss_phase2_active and not finished and customer != null and customer_hunger >= customer_target * 0.50:
+		if customer.boss_skill_id == "dragon_roar":
+			boss_phase2_active = true
+			boss_skills_triggered += 1
+			var strip_h: int = 8 if ascension_level >= 3 else 5
+			heat_stacks = maxi(0, heat_stacks - strip_h)
+			var roar_sh: float = 180.0 if ascension_level >= 3 else 140.0
+			customer_shield += roar_sh
+			var roar_dmg: float = customer.attack_damage * 0.85
+			var blocked: float = minf(chef_shield, roar_dmg)
+			chef_shield -= blocked
+			var hp_loss: float = roar_dmg - blocked
+			chef_hp = maxf(0.0, chef_hp - hp_loss)
+			var rev := _make_event("boss_skill", -1, customer.id, hp_loss, false, "【龙息咆哮】清%d炙烤+叠%.0f盾!" % [strip_h, roar_sh])
+			rev.shield = roar_sh
+			out_events.append(rev)
+			if chef_hp <= 0.0 and not finished:
+				won = false
+				finished = true
+				out_events.append(_make_event("defeat", -1, customer.id, 0.0, false, "口碑耗尽，扣 1 颗红心"))
+		elif customer.boss_skill_id == "final_feast":
+			boss_phase2_active = true
+			boss_skills_triggered += 1
+			customer_atk_cd = maxf(1.45, customer_atk_cd * 0.82)
+			var p2_sh: float = 340.0 if ascension_level >= 3 else 280.0
+			customer_shield += p2_sh
+			var p2ev := _make_event("boss_skill", -1, customer.id, 0.0, false, "【暴食二阶段】提速+%.0f盾 · 暴击伤+25%%!" % p2_sh)
+			p2ev.shield = p2_sh
+			out_events.append(p2ev)
+
 	if customer_hunger >= customer_target and not finished:
 		won = true
 		finished = true
@@ -490,10 +642,63 @@ func _apply_tasty_damage(
 	return ev
 
 
+func _execute_chef_ultimate(out_events: Array[V2Types.BattleEvent]) -> void:
+	if ult_used or finished or chef == null:
+		return
+	ult_used = true
+	ult_charge = 0.0
+	var stg: int = customer.stage if customer != null else 1
+	var f_mult: float = get_frenzy_mult()
+	var crit_mult: float = 2.10 if relics.has("crit_feast") else 1.75
+	if boss_phase2_active and customer != null and customer.boss_skill_id == "final_feast":
+		crit_mult += 0.25
+
+	match chef.id:
+		"bobo":
+			chill_stacks = 0
+			frozen_uids.clear()
+			_bobo_free_stam_timer = 3.8
+			_add_heat(6, out_events)
+			var uev := _make_event("chef_ultimate", -1, "mini_stove", 0.0, true, "波波必杀 · 炽焰爆炒! 3.8s零耗火候")
+			out_events.append(uev)
+			var per_ball: float = (34.0 + float(stg) * 11.0) * f_mult
+			for _k: int in range(3):
+				if finished:
+					break
+				combo_count += 1
+				max_combo = maxi(max_combo, combo_count)
+				_apply_tasty_damage(per_ball, true, -1, "molten_butter_oven", "chef_passive", out_events, "炽焰火球!")
+		"lulu":
+			var sh_add: float = (22.0 + float(stg) * 4.0) * (1.25 if relics.has("sweet_fortress") else 1.0)
+			chef_shield += sh_add
+			chef_hp = minf(chef_max_hp, chef_hp + 10.0)
+			luck_stacks += 3
+			var burst: float = minf(210.0 + float(stg) * 16.0, chef_shield * 0.48) * f_mult
+			var uev2 := _make_event("chef_ultimate", -1, "berry_cloud_sundae", burst, true, "露露必杀 · 圣霜甜盾!")
+			uev2.shield = sh_add
+			uev2.heal = 10.0
+			out_events.append(uev2)
+			combo_count += 1
+			max_combo = maxi(max_combo, combo_count)
+			_apply_tasty_damage(burst, true, -1, "berry_cloud_sundae", "chef_passive", out_events, "圣盾反击!")
+		_:
+			# Afu: Gold Rain guaranteed crit + 3 gold!
+			gold_earned += 3
+			var burst_gold: float = (55.0 + float(held_gold + gold_earned) * 5.5 + float(stg) * 11.0) * crit_mult * f_mult
+			var uev3 := _make_event("chef_ultimate", -1, "fortune_treasure_boat", burst_gold, true, "阿福必杀 · 金雨满堂!")
+			uev3.gold = 3
+			out_events.append(uev3)
+			total_crits += 1
+			combo_count += 1
+			max_combo = maxi(max_combo, combo_count)
+			_apply_tasty_damage(burst_gold, true, -1, "fortune_treasure_boat", "chef_passive", out_events, "金雨暴击!")
+
+
 func _fire_customer_attack(out_events: Array[V2Types.BattleEvent]) -> void:
 	if customer == null or finished:
 		return
-	var frenzy_atk_mult: float = 1.0 if elapsed <= V2Types.FRENZY_START_SEC else (1.0 + (elapsed - V2Types.FRENZY_START_SEC) * 0.20)
+	_boss_atk_count += 1
+	var frenzy_atk_mult: float = 1.0 if elapsed <= frenzy_start_sec else (1.0 + (elapsed - frenzy_start_sec) * 0.20)
 	var raw_atk: float = customer.attack_damage * frenzy_atk_mult
 	var pierce_dmg: float = raw_atk * 0.28 if frenzy_active else 0.0
 	var blockable: float = raw_atk - pierce_dmg
@@ -515,6 +720,20 @@ func _fire_customer_attack(out_events: Array[V2Types.BattleEvent]) -> void:
 	ev.status_id = V2Types.Status.CHILL
 	ev.status_delta = customer.chill_per_attack
 	out_events.append(ev)
+
+	# Boss skill: picky_chill (Stage 3) freezes 2 [or 3 at 3★+] random dishes every 2nd attack!
+	if customer.boss_skill_id == "picky_chill" and (_boss_atk_count % 2 == 0) and not _entries.is_empty() and not finished:
+		var cand: Array[int] = []
+		for ent: Dictionary in _entries:
+			cand.append(int(ent["uid"]))
+		var f_count: int = mini(cand.size(), 3 if ascension_level >= 3 else 2)
+		for _f: int in range(f_count):
+			var pick_i: int = rng.randi_range(0, cand.size() - 1)
+			frozen_uids[cand[pick_i]] = V2Types.BOSS_FROST_DURATION
+			cand.remove_at(pick_i)
+		boss_skills_triggered += 1
+		var fev_boss := _make_event("boss_skill", -1, customer.id, 0.0, false, "【挑食霜冻】冰封 %d 件料理 %.1fs!" % [f_count, V2Types.BOSS_FROST_DURATION])
+		out_events.append(fev_boss)
 
 	# Chef Lulu passive: every 22 shield absorbed reflects 22 tasty damage + 1 Luck (max 2 triggers per attack)
 	if absorbed > 0.0 and chef != null and chef.id == "lulu" and chef_hp > 0.0:

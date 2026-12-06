@@ -14,26 +14,33 @@ const PENTATONIC_SEMITONES: Array[int] = [0, 2, 4, 7, 9, 12, 14, 16]
 const PENTATONIC_HIGH_CAP: Array[int] = [12, 14, 16, 19]
 
 const BGM_PATHS: Dictionary = {
-	"prep": "res://assets/audio/bgm_prep.wav",
-	"battle": "res://assets/audio/bgm_battle.wav",
+	"prep": "res://assets/audio/bgm_prep.ogg",
+	"battle": "res://assets/audio/bgm_battle.ogg",
 }
 
 const SFX_PATHS: Dictionary = {
-	"wood_place": "res://assets/audio/sfx_wood_place.wav",
+	"wood_place": "res://assets/audio/sfx_wood_place.ogg",
 	"rotate_click": "res://assets/audio/sfx_rotate_click.wav",
 	"fusion_link": "res://assets/audio/sfx_fusion_link.wav",
 	"fusion_legend": "res://assets/audio/sfx_fusion_legend.wav",
-	"combo_hit": "res://assets/audio/sfx_combo_hit.wav",
-	"crit_hammer": "res://assets/audio/sfx_crit_hammer.wav",
-	"customer_warn": "res://assets/audio/sfx_customer_warn.wav",
-	"shield_block": "res://assets/audio/sfx_shield_block.wav",
-	"shield_break": "res://assets/audio/sfx_shield_break.wav",
-	"coin": "res://assets/audio/sfx_coin.wav",
-	"victory": "res://assets/audio/sfx_victory.wav",
-	"defeat": "res://assets/audio/sfx_defeat.wav",
-	"pouch_expand": "res://assets/audio/sfx_pouch_expand.wav",
+	"combo_hit": "res://assets/audio/sfx_combo_hit.ogg",
+	"crit_hammer": "res://assets/audio/sfx_crit_hammer.ogg",
+	"customer_warn": "res://assets/audio/sfx_customer_warn.ogg",
+	"shield_block": "res://assets/audio/sfx_shield_block.ogg",
+	"shield_break": "res://assets/audio/sfx_shield_break.ogg",
+	"coin": "res://assets/audio/sfx_coin.ogg",
+	"victory": "res://assets/audio/sfx_victory.ogg",
+	"defeat": "res://assets/audio/sfx_defeat.ogg",
+	"pouch_expand": "res://assets/audio/sfx_pouch_expand.ogg",
 	"ui_click": "res://assets/audio/sfx_ui_click.wav",
 	"error": "res://assets/audio/sfx_error.wav",
+}
+
+const SFX_EXTRA_VARIANTS: Dictionary = {
+	"wood_place": ["res://assets/audio/sfx_wood_place_2.ogg"],
+	"coin": ["res://assets/audio/sfx_coin_2.ogg"],
+	"combo_hit": ["res://assets/audio/sfx_combo_hit_2.ogg", "res://assets/audio/sfx_combo_hit_3.ogg"],
+	"crit_hammer": ["res://assets/audio/sfx_crit_hammer_2.ogg"],
 }
 
 const SFX_COOLDOWN_MSEC: Dictionary = {
@@ -56,7 +63,7 @@ var bgm_volume: float = 0.78
 var sfx_volume: float = 0.90
 
 var _bgm_streams: Dictionary = {} # String -> AudioStream
-var _sfx_streams: Dictionary = {} # String -> AudioStream
+var _sfx_streams: Dictionary = {} # String -> Array[AudioStream]
 var _bgm_players: Array[AudioStreamPlayer] = []
 var _sfx_players: Array[AudioStreamPlayer] = []
 var _sfx_cursor: int = 0
@@ -96,16 +103,26 @@ func _load_all_streams() -> void:
 			var res: Resource = ResourceLoader.load(path)
 			var stream: AudioStream = res as AudioStream
 			if stream != null:
+				if stream is AudioStreamOggVorbis:
+					(stream as AudioStreamOggVorbis).loop = true
 				_bgm_streams[key] = stream
 
 	for key_v: Variant in SFX_PATHS.keys():
 		var key: String = str(key_v)
-		var path: String = str(SFX_PATHS[key])
-		if ResourceLoader.exists(path):
-			var res: Resource = ResourceLoader.load(path)
-			var stream: AudioStream = res as AudioStream
-			if stream != null:
-				_sfx_streams[key] = stream
+		var variants: Array[AudioStream] = []
+		var paths_to_load: Array[String] = [str(SFX_PATHS[key])]
+		if SFX_EXTRA_VARIANTS.has(key):
+			var extras: Array = SFX_EXTRA_VARIANTS[key] as Array
+			for ep: Variant in extras:
+				paths_to_load.append(str(ep))
+		for p: String in paths_to_load:
+			if ResourceLoader.exists(p):
+				var res: Resource = ResourceLoader.load(p)
+				var stream: AudioStream = res as AudioStream
+				if stream != null:
+					variants.append(stream)
+		if not variants.is_empty():
+			_sfx_streams[key] = variants
 
 
 func _build_players() -> void:
@@ -206,11 +223,11 @@ func play_bgm(track_key: String, fade_sec: float = 0.55, sync_beat: bool = true)
 
 
 func play_prep_bgm(fade_sec: float = 0.60) -> void:
-	play_bgm("prep", fade_sec, true)
+	play_bgm("prep", fade_sec, false)
 
 
 func play_battle_bgm(fade_sec: float = 0.45) -> void:
-	play_bgm("battle", fade_sec, true)
+	play_bgm("battle", fade_sec, false)
 
 
 func stop_bgm(fade_sec: float = 0.35) -> void:
@@ -274,8 +291,11 @@ func play_sfx(sfx_key: String, gain_scale: float = 1.0, pitch_scale: float = 1.0
 			return false
 	_last_play_msec[sfx_key] = now_ms
 
-	var stream: AudioStream = _sfx_streams[sfx_key] as AudioStream
-	if stream == null or _sfx_players.is_empty():
+	var pool_list: Array = _sfx_streams[sfx_key] as Array
+	if pool_list.is_empty() or _sfx_players.is_empty():
+		return false
+	var stream: AudioStream = pool_list[randi() % pool_list.size()] as AudioStream
+	if stream == null:
 		return false
 
 	var player: AudioStreamPlayer = _pick_sfx_player()
@@ -320,14 +340,15 @@ func play_fusion_legend() -> void:
 
 
 func play_combo_hit(combo_count: int) -> void:
-	var step_idx: int = maxi(0, combo_count - 1)
-	var pitch: float = get_pentatonic_pitch(step_idx)
-	play_sfx("combo_hit", 0.86, pitch, 0.01)
+	# Organic recorded Foley impact with subtle rising energy (avoids harsh high-pitched synth beeps!)
+	var energy: float = clampf(float(maxi(0, combo_count - 1)) / 18.0, 0.0, 1.0)
+	var pitch: float = lerpf(0.95, 1.24, energy)
+	play_sfx("combo_hit", 0.90, pitch, 0.05)
 
 
 func play_crit_hammer(combo_count: int = 1) -> void:
-	var pitch: float = lerpf(0.98, 1.12, clampf(float(combo_count) / 14.0, 0.0, 1.0))
-	play_sfx("crit_hammer", 1.02, pitch, 0.015)
+	var pitch: float = lerpf(0.94, 1.08, clampf(float(combo_count) / 14.0, 0.0, 1.0))
+	play_sfx("crit_hammer", 1.05, pitch, 0.04)
 
 
 func play_customer_warn() -> void:

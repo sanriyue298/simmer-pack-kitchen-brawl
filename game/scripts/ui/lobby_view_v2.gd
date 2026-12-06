@@ -8,24 +8,30 @@ signal codex_requested()
 signal talent_tree_requested()
 signal clear_active_run_requested()
 signal reset_profile_requested()
+signal ascension_changed(level: int)
+signal exit_confirmed()
 
 var catalog: ItemCatalog = null
 var profile: MetaProfile = null
 var audio: AudioManagerV2 = null
 
 var _anim_time: float = 0.0
+var _idle_redraw_accum: float = 0.0
 var _bg_tex: Texture2D = null
 var _hero_dish_tex: Array[Texture2D] = []
 
 var _hero_banner_rect: Rect2 = Rect2()
 var _chef_card_rect: Rect2 = Rect2()
+var _asc_bar_rect: Rect2 = Rect2()
+var _asc_prev_rect: Rect2 = Rect2()
+var _asc_next_rect: Rect2 = Rect2()
 var _nav_rects: Dictionary = {} # key -> Rect2
 var _hovered_nav: String = ""
 
 var _btn_continue: Button = null
 var _btn_start: Button = null
 
-# Embedded modal state: "" | "settings" | "confirm_new_run"
+# Embedded modal state: "" | "settings" | "confirm_new_run" | "update_notes" | "privacy" | "confirm_exit"
 var _modal_mode: String = ""
 var _modal_card_rect: Rect2 = Rect2()
 var _reset_armed: bool = false
@@ -36,6 +42,8 @@ var _slider_bgm: HSlider = null
 var _slider_sfx: HSlider = null
 var _btn_clear_run: Button = null
 var _btn_reset_all: Button = null
+var _btn_changelog: Button = null
+var _btn_privacy: Button = null
 var _btn_modal_close: Button = null
 var _btn_confirm_yes: Button = null
 var _btn_confirm_no: Button = null
@@ -73,6 +81,31 @@ func open_settings_modal() -> void:
 	_layout_controls()
 	_refresh_button_states()
 	queue_redraw()
+
+
+func open_update_notes_modal() -> void:
+	_modal_mode = "update_notes"
+	_layout_controls()
+	_refresh_button_states()
+	queue_redraw()
+
+
+func open_privacy_modal() -> void:
+	_modal_mode = "privacy"
+	_layout_controls()
+	_refresh_button_states()
+	queue_redraw()
+
+
+func open_exit_confirm_modal() -> void:
+	_modal_mode = "confirm_exit"
+	_layout_controls()
+	_refresh_button_states()
+	queue_redraw()
+
+
+func has_open_modal() -> bool:
+	return not _modal_mode.is_empty()
 
 
 func close_modals() -> void:
@@ -136,6 +169,28 @@ func _build_controls() -> void:
 	_btn_reset_all.pressed.connect(_on_reset_all_pressed)
 	add_child(_btn_reset_all)
 
+	_btn_changelog = Button.new()
+	_btn_changelog.text = "更新公告 (v1.1.0)"
+	_btn_changelog.focus_mode = Control.FOCUS_NONE
+	_btn_changelog.add_theme_font_size_override("font_size", 15)
+	_btn_changelog.pressed.connect(func() -> void:
+		if audio != null:
+			audio.play_ui_click()
+		open_update_notes_modal()
+	)
+	add_child(_btn_changelog)
+
+	_btn_privacy = Button.new()
+	_btn_privacy.text = "隐私政策"
+	_btn_privacy.focus_mode = Control.FOCUS_NONE
+	_btn_privacy.add_theme_font_size_override("font_size", 15)
+	_btn_privacy.pressed.connect(func() -> void:
+		if audio != null:
+			audio.play_ui_click()
+		open_privacy_modal()
+	)
+	add_child(_btn_privacy)
+
 	_btn_modal_close = Button.new()
 	_btn_modal_close.text = "返回大厅"
 	_btn_modal_close.focus_mode = Control.FOCUS_NONE
@@ -172,38 +227,44 @@ func _layout_controls() -> void:
 
 	# Responsive vertical rhythm for both 16:9 (1280px) and tall 20:9 (1560-1640px) phones
 	var extra_h: float = clampf(h - 1220.0, 0.0, 380.0)
-	var sec_gap: float = 20.0 + floorf(extra_h * 0.06)
-	var banner_h: float = 210.0 + floorf(extra_h * 0.08)
-	var chef_h: float = 198.0 + floorf(extra_h * 0.04)
-	var nav_h: float = 176.0 + floorf(extra_h * 0.08)
-	var nav_gap: float = 16.0 + floorf(extra_h * 0.025)
+	var sec_gap: float = 14.0 + floorf(extra_h * 0.05)
+	var banner_h: float = 186.0 + floorf(extra_h * 0.08)
+	var chef_h: float = 180.0 + floorf(extra_h * 0.04)
+	var asc_h: float = 56.0
+	var nav_h: float = 158.0 + floorf(extra_h * 0.08)
+	var nav_gap: float = 14.0 + floorf(extra_h * 0.025)
 
 	var has_resume: bool = (profile != null and profile.has_active_run())
-	var cta_total_h: float = (94.0 + 14.0 + 64.0) if has_resume else 96.0
-	var stack_h: float = banner_h + sec_gap + chef_h + sec_gap + cta_total_h + sec_gap + nav_h * 2.0 + nav_gap
-	var avail_top: float = 78.0
-	var avail_bot: float = h - 46.0
+	var cta_total_h: float = (84.0 + 12.0 + 56.0) if has_resume else 84.0
+	var stack_h: float = banner_h + sec_gap + chef_h + sec_gap + asc_h + sec_gap + cta_total_h + sec_gap + nav_h * 2.0 + nav_gap
+	var avail_top: float = 74.0
+	var avail_bot: float = h - 42.0
 	var start_y: float = avail_top + maxf(0.0, floorf(((avail_bot - avail_top) - stack_h) * 0.42))
 
 	_hero_banner_rect = Rect2(Vector2(pad_x, start_y), Vector2(inner_w, banner_h))
 	var chef_y: float = _hero_banner_rect.end.y + sec_gap
 	_chef_card_rect = Rect2(Vector2(pad_x, chef_y), Vector2(inner_w, chef_h))
 
-	var cta_y: float = _chef_card_rect.end.y + sec_gap
+	var asc_y: float = _chef_card_rect.end.y + sec_gap
+	_asc_bar_rect = Rect2(Vector2(pad_x, asc_y), Vector2(inner_w, asc_h))
+	_asc_prev_rect = Rect2(Vector2(pad_x + 8.0, asc_y + 8.0), Vector2(46.0, asc_h - 16.0))
+	_asc_next_rect = Rect2(Vector2(_asc_bar_rect.end.x - 54.0, asc_y + 8.0), Vector2(46.0, asc_h - 16.0))
+
+	var cta_y: float = _asc_bar_rect.end.y + sec_gap
 	if has_resume:
 		if _btn_continue != null:
 			_btn_continue.position = Vector2(pad_x, cta_y)
-			_btn_continue.size = Vector2(inner_w, 94.0)
+			_btn_continue.size = Vector2(inner_w, 84.0)
 		if _btn_start != null:
-			_btn_start.position = Vector2(pad_x, cta_y + 108.0)
-			_btn_start.size = Vector2(inner_w, 64.0)
+			_btn_start.position = Vector2(pad_x, cta_y + 96.0)
+			_btn_start.size = Vector2(inner_w, 56.0)
 	else:
 		if _btn_continue != null:
 			_btn_continue.position = Vector2(pad_x, cta_y)
 			_btn_continue.size = Vector2(inner_w, 0.0)
 		if _btn_start != null:
 			_btn_start.position = Vector2(pad_x, cta_y)
-			_btn_start.size = Vector2(inner_w, 96.0)
+			_btn_start.size = Vector2(inner_w, 84.0)
 
 	# 2x2 Feature Navigation Grid
 	_nav_rects.clear()
@@ -215,32 +276,41 @@ func _layout_controls() -> void:
 	_nav_rects["settings"] = Rect2(Vector2(pad_x + card_w + nav_gap, grid_top + nav_h + nav_gap), Vector2(card_w, nav_h))
 
 	# Modal layout
-	var mw: float = minf(600.0, w - 48.0)
-	var mh: float = 540.0 if _modal_mode == "settings" else 310.0
+	var mw: float = minf(604.0, w - 44.0)
+	var mh: float = 590.0 if _modal_mode == "settings" else (580.0 if (_modal_mode == "update_notes" or _modal_mode == "privacy") else 310.0)
 	_modal_card_rect = Rect2(Vector2((w - mw) * 0.5, (h - mh) * 0.5), Vector2(mw, mh))
 
 	if _btn_bgm_toggle != null:
-		_btn_bgm_toggle.position = Vector2(_modal_card_rect.position.x + 28.0, _modal_card_rect.position.y + 106.0)
+		_btn_bgm_toggle.position = Vector2(_modal_card_rect.position.x + 28.0, _modal_card_rect.position.y + 102.0)
 		_btn_bgm_toggle.size = Vector2(142.0, 44.0)
 	if _slider_bgm != null:
-		_slider_bgm.position = Vector2(_modal_card_rect.position.x + 186.0, _modal_card_rect.position.y + 114.0)
+		_slider_bgm.position = Vector2(_modal_card_rect.position.x + 186.0, _modal_card_rect.position.y + 110.0)
 		_slider_bgm.size = Vector2(mw - 216.0, 28.0)
 	if _btn_sfx_toggle != null:
-		_btn_sfx_toggle.position = Vector2(_modal_card_rect.position.x + 28.0, _modal_card_rect.position.y + 182.0)
+		_btn_sfx_toggle.position = Vector2(_modal_card_rect.position.x + 28.0, _modal_card_rect.position.y + 174.0)
 		_btn_sfx_toggle.size = Vector2(142.0, 44.0)
 	if _slider_sfx != null:
-		_slider_sfx.position = Vector2(_modal_card_rect.position.x + 186.0, _modal_card_rect.position.y + 190.0)
+		_slider_sfx.position = Vector2(_modal_card_rect.position.x + 186.0, _modal_card_rect.position.y + 182.0)
 		_slider_sfx.size = Vector2(mw - 216.0, 28.0)
 
 	if _btn_clear_run != null:
-		_btn_clear_run.position = Vector2(_modal_card_rect.position.x + 28.0, _modal_card_rect.position.y + 282.0)
-		_btn_clear_run.size = Vector2(mw - 56.0, 48.0)
+		_btn_clear_run.position = Vector2(_modal_card_rect.position.x + 28.0, _modal_card_rect.position.y + 266.0)
+		_btn_clear_run.size = Vector2(mw - 56.0, 44.0)
 	if _btn_reset_all != null:
-		_btn_reset_all.position = Vector2(_modal_card_rect.position.x + 28.0, _modal_card_rect.position.y + 344.0)
-		_btn_reset_all.size = Vector2(mw - 56.0, 48.0)
+		_btn_reset_all.position = Vector2(_modal_card_rect.position.x + 28.0, _modal_card_rect.position.y + 322.0)
+		_btn_reset_all.size = Vector2(mw - 56.0, 44.0)
+
+	var sub_half: float = (mw - 68.0) * 0.5
+	if _btn_changelog != null:
+		_btn_changelog.position = Vector2(_modal_card_rect.position.x + 28.0, _modal_card_rect.position.y + 382.0)
+		_btn_changelog.size = Vector2(sub_half, 44.0)
+	if _btn_privacy != null:
+		_btn_privacy.position = Vector2(_modal_card_rect.position.x + 40.0 + sub_half, _modal_card_rect.position.y + 382.0)
+		_btn_privacy.size = Vector2(sub_half, 44.0)
+
 	if _btn_modal_close != null:
-		_btn_modal_close.position = Vector2(_modal_card_rect.position.x + 28.0, _modal_card_rect.end.y - 76.0)
-		_btn_modal_close.size = Vector2(mw - 56.0, 52.0)
+		_btn_modal_close.position = Vector2(_modal_card_rect.position.x + 28.0, _modal_card_rect.end.y - 72.0)
+		_btn_modal_close.size = Vector2(mw - 56.0, 50.0)
 
 	var c_half: float = (mw - 68.0) * 0.5
 	if _btn_confirm_no != null:
@@ -286,7 +356,8 @@ func _refresh_button_states() -> void:
 			UiThemeV2.style_action_button(_btn_start, UiThemeV2.COL_BAKERY, UiThemeV2.COL_BAKERY.lightened(0.10), UiThemeV2.CREAM_BG)
 
 	var show_settings: bool = (_modal_mode == "settings")
-	var show_confirm: bool = (_modal_mode == "confirm_new_run")
+	var show_confirm: bool = (_modal_mode == "confirm_new_run" or _modal_mode == "confirm_exit")
+	var show_info_modal: bool = (_modal_mode == "update_notes" or _modal_mode == "privacy")
 
 	if _btn_bgm_toggle != null:
 		_btn_bgm_toggle.visible = show_settings
@@ -341,15 +412,25 @@ func _refresh_button_states() -> void:
 			UiThemeV2.CREAM_BG if _reset_armed else UiThemeV2.COL_DANGER
 		)
 
+	if _btn_changelog != null:
+		_btn_changelog.visible = show_settings
+		UiThemeV2.style_action_button(_btn_changelog, UiThemeV2.RARITY_LEGEND_BG, UiThemeV2.CREAM_BG, UiThemeV2.COCOA_DARK)
+	if _btn_privacy != null:
+		_btn_privacy.visible = show_settings
+		UiThemeV2.style_action_button(_btn_privacy, UiThemeV2.CREAM_CARD, UiThemeV2.CREAM_BG, UiThemeV2.COCOA_DARK)
+
 	if _btn_modal_close != null:
-		_btn_modal_close.visible = show_settings
+		_btn_modal_close.visible = show_settings or show_info_modal
+		_btn_modal_close.text = "知道了！" if _modal_mode == "update_notes" else "返回大厅"
 		UiThemeV2.style_action_button(_btn_modal_close, UiThemeV2.COL_BAKERY, UiThemeV2.COL_BAKERY.lightened(0.08), UiThemeV2.CREAM_BG)
 
 	if _btn_confirm_no != null:
 		_btn_confirm_no.visible = show_confirm
+		_btn_confirm_no.text = "继续游玩" if _modal_mode == "confirm_exit" else "保留断点"
 		UiThemeV2.style_action_button(_btn_confirm_no, UiThemeV2.CREAM_CARD, UiThemeV2.CREAM_BG, UiThemeV2.COCOA_DARK)
 	if _btn_confirm_yes != null:
 		_btn_confirm_yes.visible = show_confirm
+		_btn_confirm_yes.text = "确认退出" if _modal_mode == "confirm_exit" else "覆盖断点并开新局"
 		UiThemeV2.style_action_button(_btn_confirm_yes, UiThemeV2.COL_DANGER, UiThemeV2.COL_DANGER.lightened(0.08), UiThemeV2.CREAM_BG)
 
 
@@ -386,7 +467,11 @@ func _on_start_pressed() -> void:
 func _on_confirm_new_run_yes() -> void:
 	if audio != null:
 		audio.play_ui_click()
+	var is_exit: bool = (_modal_mode == "confirm_exit")
 	close_modals()
+	if is_exit:
+		exit_confirmed.emit()
+		return
 	var cid: String = profile.selected_chef_id if profile != null else "bobo"
 	start_new_run_requested.emit(cid)
 
@@ -482,6 +567,28 @@ func _gui_input(event: InputEvent) -> void:
 				chef_select_requested.emit()
 				accept_event()
 				return
+			if _asc_prev_rect.has_point(mb.position) and profile != null:
+				if profile.selected_ascension > 0:
+					profile.set_selected_ascension(profile.selected_ascension - 1, true)
+					if audio != null:
+						audio.play_ui_click()
+					ascension_changed.emit(profile.selected_ascension)
+					queue_redraw()
+				elif audio != null:
+					audio.play_error()
+				accept_event()
+				return
+			if _asc_next_rect.has_point(mb.position) and profile != null:
+				if profile.selected_ascension < profile.highest_ascension_unlocked:
+					profile.set_selected_ascension(profile.selected_ascension + 1, true)
+					if audio != null:
+						audio.play_ui_click()
+					ascension_changed.emit(profile.selected_ascension)
+					queue_redraw()
+				elif audio != null:
+					audio.play_error()
+				accept_event()
+				return
 			for k_v: Variant in _nav_rects.keys():
 				var k: String = str(k_v)
 				var r: Rect2 = _nav_rects[k] as Rect2
@@ -505,7 +612,10 @@ func _process(delta: float) -> void:
 	if not visible:
 		return
 	_anim_time += delta
-	queue_redraw()
+	_idle_redraw_accum += delta
+	if _idle_redraw_accum >= 0.065:
+		_idle_redraw_accum = 0.0
+		queue_redraw()
 
 
 # --- Storybook Canvas Rendering ---
@@ -534,11 +644,12 @@ func _draw() -> void:
 	_draw_top_status_bar(w, f_bold, f_reg)
 	_draw_hero_banner(w, f_bold, f_reg)
 	_draw_selected_chef_card(f_bold, f_reg)
+	_draw_ascension_selector(f_bold, f_reg)
 	_draw_nav_grid(f_bold, f_reg)
 
 	# Footer
-	var footer_txt: String = "咕嘟便当 · 竖屏实时料理自走棋 · 进度与断点自动保存"
-	draw_string(f_reg, Vector2(20.0, h - 24.0), footer_txt, HORIZONTAL_ALIGNMENT_CENTER, w - 40.0, 14, UiThemeV2.COCOA_MID)
+	var footer_txt: String = "咕嘟便当 v%s · 竖屏实时料理自走棋 · 进度与断点自动保存" % MetaProfile.CURRENT_APP_VERSION
+	draw_string(f_reg, Vector2(20.0, h - 22.0), footer_txt, HORIZONTAL_ALIGNMENT_CENTER, w - 40.0, 13, UiThemeV2.COCOA_MID)
 
 	if not _modal_mode.is_empty():
 		_draw_modal_overlay(w, h, f_bold, f_reg)
@@ -708,6 +819,37 @@ func _draw_chef_emblem(center: Vector2, radius: float, chef_id: String, accent: 
 		UiThemeV2.draw_status_icon(self, skey, center + Vector2(0.0, radius * 0.46), radius * 0.30)
 
 
+func _draw_ascension_selector(f_bold: Font, f_reg: Font) -> void:
+	if _asc_bar_rect.size.y <= 10.0:
+		return
+	var cur_asc: int = profile.selected_ascension if profile != null else 0
+	var max_unl: int = profile.highest_ascension_unlocked if profile != null else 0
+	var asc_def: Dictionary = ItemCatalog.get_ascension_def(cur_asc)
+	var is_hard: bool = (cur_asc > 0)
+	var rim: Color = UiThemeV2.RARITY_LEGEND_BORDER if is_hard else UiThemeV2.WOOD_DARK
+	var bg: Color = Color(1.0, 0.955, 0.820, 0.98) if is_hard else UiThemeV2.CREAM_CARD
+
+	UiThemeV2.draw_rounded_box(self, _asc_bar_rect, bg, rim, 16.0, 2.4)
+
+	# Left / Right step buttons
+	var can_prev: bool = (cur_asc > 0)
+	var can_next: bool = (cur_asc < max_unl)
+	UiThemeV2.draw_rounded_box(self, _asc_prev_rect, UiThemeV2.CREAM_BG if can_prev else UiThemeV2.CREAM_WARM, UiThemeV2.COCOA_DARK if can_prev else UiThemeV2.COCOA_SOFT, 10.0, 1.8)
+	draw_string(f_bold, Vector2(_asc_prev_rect.position.x, _asc_prev_rect.position.y + 27.0), "<", HORIZONTAL_ALIGNMENT_CENTER, _asc_prev_rect.size.x, 18, UiThemeV2.COCOA_DARK if can_prev else UiThemeV2.COCOA_SOFT)
+
+	UiThemeV2.draw_rounded_box(self, _asc_next_rect, UiThemeV2.COL_BAKERY if can_next else UiThemeV2.CREAM_WARM, UiThemeV2.COCOA_DARK if can_next else UiThemeV2.COCOA_SOFT, 10.0, 1.8)
+	draw_string(f_bold, Vector2(_asc_next_rect.position.x, _asc_next_rect.position.y + 27.0), ">", HORIZONTAL_ALIGNMENT_CENTER, _asc_next_rect.size.x, 18, UiThemeV2.CREAM_BG if can_next else UiThemeV2.COCOA_SOFT)
+
+	var mid_x: float = _asc_prev_rect.end.x + 12.0
+	var mid_w: float = _asc_next_rect.position.x - mid_x - 12.0
+	var star_pct: int = int(roundf((float(asc_def.get("star_mult", 1.0)) - 1.0) * 100.0))
+	var bonus_tag: String = " · 厨神星+%d%%" % star_pct if star_pct > 0 else ""
+	var line1: String = "米其林难度：%s%s（已解锁 0★～%d★）" % [str(asc_def.get("name", "0★ 常规营业")), bonus_tag, max_unl]
+	var line2: String = str(asc_def.get("short", "")) + (" · 通关当前星级解锁更高挑战！" if cur_asc == max_unl and max_unl < V2Types.MAX_ASCENSION else "")
+	draw_string(f_bold, Vector2(mid_x, _asc_bar_rect.position.y + 23.0), line1, HORIZONTAL_ALIGNMENT_CENTER, mid_w, 15, UiThemeV2.COCOA_DARK)
+	draw_string(f_reg, Vector2(mid_x, _asc_bar_rect.position.y + 44.0), line2, HORIZONTAL_ALIGNMENT_CENTER, mid_w, 12, UiThemeV2.COCOA_MID)
+
+
 func _draw_nav_grid(f_bold: Font, f_reg: Font) -> void:
 	var sel_id: String = profile.selected_chef_id if profile != null else "bobo"
 	var sel_name: String = catalog.get_chef(sel_id).display_name if catalog != null else "波波"
@@ -821,12 +963,13 @@ func _draw_modal_overlay(w: float, h: float, f_bold: Font, f_reg: Font) -> void:
 			Vector2(_modal_card_rect.end.x - 28.0, _modal_card_rect.position.y + 252.0),
 			UiThemeV2.WOOD_LIGHT, 2.0
 		)
-		var stats_line: String = "累计营业 %d 局 · 通关 %d 次 · 累计厨神星 %d" % [
+		var stats_line: String = "版本 v%s · 累计 %d 局 · 通关 %d 次 · 累计厨神星 %d" % [
+			MetaProfile.CURRENT_APP_VERSION,
 			profile.total_runs if profile != null else 0,
 			profile.total_victories if profile != null else 0,
 			profile.total_stars_earned if profile != null else 0,
 		]
-		draw_string(f_reg, Vector2(_modal_card_rect.position.x + 24.0, _modal_card_rect.position.y + 428.0), stats_line, HORIZONTAL_ALIGNMENT_CENTER, _modal_card_rect.size.x - 48.0, 15, UiThemeV2.COCOA_MID)
+		draw_string(f_reg, Vector2(_modal_card_rect.position.x + 24.0, _modal_card_rect.position.y + 462.0), stats_line, HORIZONTAL_ALIGNMENT_CENTER, _modal_card_rect.size.x - 48.0, 14, UiThemeV2.COCOA_MID)
 
 	elif _modal_mode == "confirm_new_run":
 		var hdr2 := Rect2(_modal_card_rect.position, Vector2(_modal_card_rect.size.x, 66.0))
@@ -838,4 +981,24 @@ func _draw_modal_overlay(w: float, h: float, f_bold: Font, f_reg: Font) -> void:
 			int(sm.get("stage", 1)),
 			int(sm.get("hearts", 5)),
 		]
-		draw_multiline_string(f_reg, Vector2(_modal_card_rect.position.x + 32.0, _modal_card_rect.position.y + 114.0), msg, HORIZONTAL_ALIGNMENT_CENTER, _modal_card_rect.size.x - 64.0, 17, 4, UiThemeV2.COCOA_DARK)
+		UiThemeV2.draw_cjk_multiline(self, f_reg, Vector2(_modal_card_rect.position.x + 32.0, _modal_card_rect.position.y + 114.0), msg, HORIZONTAL_ALIGNMENT_CENTER, _modal_card_rect.size.x - 64.0, 16, 4, UiThemeV2.COCOA_DARK)
+
+	elif _modal_mode == "confirm_exit":
+		var hdr_ex := Rect2(_modal_card_rect.position, Vector2(_modal_card_rect.size.x, 66.0))
+		UiThemeV2.draw_rounded_box(self, hdr_ex, UiThemeV2.CREAM_WARM, UiThemeV2.COCOA_DARK, 20.0, 2.5)
+		draw_string(f_bold, Vector2(hdr_ex.position.x, hdr_ex.position.y + 42.0), "退出咕嘟便当", HORIZONTAL_ALIGNMENT_CENTER, hdr_ex.size.x, 23, UiThemeV2.COCOA_DARK)
+		UiThemeV2.draw_cjk_multiline(self, f_reg, Vector2(_modal_card_rect.position.x + 32.0, _modal_card_rect.position.y + 126.0), "您的进度与断点已自动保存，确认要退出游戏吗？", HORIZONTAL_ALIGNMENT_CENTER, _modal_card_rect.size.x - 64.0, 17, 3, UiThemeV2.COCOA_DARK)
+
+	elif _modal_mode == "update_notes":
+		var hdr_up := Rect2(_modal_card_rect.position, Vector2(_modal_card_rect.size.x, 68.0))
+		UiThemeV2.draw_rounded_box(self, hdr_up, UiThemeV2.RARITY_LEGEND_BORDER, UiThemeV2.COCOA_DARK, 20.0, 2.5)
+		draw_string(f_bold, Vector2(hdr_up.position.x, hdr_up.position.y + 43.0), "主厨更新黑板报 · v%s" % MetaProfile.CURRENT_APP_VERSION, HORIZONTAL_ALIGNMENT_CENTER, hdr_up.size.x, 23, UiThemeV2.COCOA_DARK)
+		var notes: String = "1. 【新增·主厨主动必杀技】战斗中充能满可一键释放大招（波波炽焰爆炒 / 露露圣霜甜盾 / 阿福金雨满堂），支持手动与自动释放切换！\n2. 【新增·难度阶梯与真 Boss 机制】4 大 Boss 实装专属技能（霜冻料理、龙息咆哮、冰盾反震、暴食二阶段），通关解锁 1★～5★ 米其林进阶挑战！\n3. 【新增·关间厨房奇遇】第 2/4/7 关后触发 8 大原创 3 选 1 奇遇事件，构筑更富变化！\n4. 【新增·实时详情与百科】点击料理/状态/秘技随时查实时加成面板与规则公式，首局支持 4 步轻引导。\n5. 【优化与修复】修复半价套利与无尽模式难度断崖、支持备菜满直接拖买上盘、原子存档防丢档并大幅降低安卓发热！"
+		UiThemeV2.draw_cjk_multiline(self, f_reg, Vector2(_modal_card_rect.position.x + 28.0, _modal_card_rect.position.y + 100.0), notes, HORIZONTAL_ALIGNMENT_LEFT, _modal_card_rect.size.x - 56.0, 14, 20, UiThemeV2.COCOA_DARK)
+
+	elif _modal_mode == "privacy":
+		var hdr_pr := Rect2(_modal_card_rect.position, Vector2(_modal_card_rect.size.x, 68.0))
+		UiThemeV2.draw_rounded_box(self, hdr_pr, UiThemeV2.COL_SHIELD, UiThemeV2.COCOA_DARK, 20.0, 2.5)
+		draw_string(f_bold, Vector2(hdr_pr.position.x, hdr_pr.position.y + 43.0), "隐私政策与离线单机声明", HORIZONTAL_ALIGNMENT_CENTER, hdr_pr.size.x, 22, UiThemeV2.CREAM_BG)
+		var ptxt: String = "《咕嘟便当》是一款纯本地单机独立游戏：\n• 不申请定位、通讯录、相机、麦克风及外部存储等任何敏感权限；\n• 不收集、不上传、也不向任何第三方共享您的个人身份信息或设备识别码；\n• 所有游戏进度、图鉴、天赋与设置仅保存在您设备本地的应用私有沙盒中，您可随时在「厨房设置」内一键重置清空。"
+		UiThemeV2.draw_cjk_multiline(self, f_reg, Vector2(_modal_card_rect.position.x + 28.0, _modal_card_rect.position.y + 106.0), ptxt, HORIZONTAL_ALIGNMENT_LEFT, _modal_card_rect.size.x - 56.0, 15, 16, UiThemeV2.COCOA_DARK)

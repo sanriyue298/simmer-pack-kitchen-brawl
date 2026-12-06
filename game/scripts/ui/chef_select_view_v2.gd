@@ -275,15 +275,19 @@ func _draw_chef_card(rect: Rect2, chef: V2Types.ChefDef, f_bold: Font, f_reg: Fo
 	draw_string(f_bold, Vector2(gold_r.position.x, gold_r.position.y + 18.0), "初始 %d 金" % start_gold, HORIZONTAL_ALIGNMENT_CENTER, gold_r.size.x, 13, UiThemeV2.COCOA_DARK)
 
 	var clears: int = profile.get_chef_clears(cid) if profile != null else 0
-	var clr_r := Rect2(Vector2(gold_r.end.x + 8.0, rect.position.y + 52.0), Vector2(88.0, 24.0))
+	var max_asc: int = profile.get_chef_max_ascension(cid) if profile != null else -1
+	var clr_lbl: String = "最高%d★ (%d次)" % [max_asc, clears] if max_asc >= 0 else "通关 %d次" % clears
+	var clr_r := Rect2(Vector2(gold_r.end.x + 8.0, rect.position.y + 52.0), Vector2(104.0, 24.0))
 	UiThemeV2.draw_rounded_box(self, clr_r, UiThemeV2.CREAM_WARM, UiThemeV2.COCOA_MID, 10.0, 1.5)
-	draw_string(f_bold, Vector2(clr_r.position.x, clr_r.position.y + 18.0), "通关 %d次" % clears, HORIZONTAL_ALIGNMENT_CENTER, clr_r.size.x, 12, UiThemeV2.COCOA_DARK)
+	draw_string(f_bold, Vector2(clr_r.position.x, clr_r.position.y + 18.0), clr_lbl, HORIZONTAL_ALIGNMENT_CENTER, clr_r.size.x, 11, UiThemeV2.COCOA_DARK)
 
-	# Passive description box
-	var desc_box := Rect2(Vector2(lx, rect.position.y + 88.0), Vector2(left_w, 86.0))
+	# Passive + Ultimate description box
+	var desc_box := Rect2(Vector2(lx, rect.position.y + 84.0), Vector2(left_w, 94.0))
 	UiThemeV2.draw_rounded_box(self, desc_box, Color(1.0, 0.972, 0.922, 0.95), UiThemeV2.WOOD_LIGHT, 12.0, 1.6)
 	var clean_desc: String = UiThemeV2.strip_emojis(chef.passive_desc)
-	UiThemeV2.draw_cjk_multiline(self, f_reg, Vector2(desc_box.position.x + 12.0, desc_box.position.y + 24.0), clean_desc, HORIZONTAL_ALIGNMENT_LEFT, desc_box.size.x - 24.0, 15, 4, UiThemeV2.COCOA_DARK)
+	if not chef.ult_name.is_empty():
+		clean_desc += "\n【必杀·%s】%s" % [chef.ult_name, chef.ult_desc]
+	UiThemeV2.draw_cjk_multiline(self, f_reg, Vector2(desc_box.position.x + 10.0, desc_box.position.y + 20.0), clean_desc, HORIZONTAL_ALIGNMENT_LEFT, desc_box.size.x - 20.0, 13, 4, UiThemeV2.COCOA_DARK)
 
 	# Starter dishes row
 	var sd_y: float = rect.end.y - 102.0

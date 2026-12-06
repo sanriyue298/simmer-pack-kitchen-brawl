@@ -5,12 +5,14 @@ signal dish_selected(uid: int)
 signal board_drag_started(inst: V2Types.DishInstance, global_pos: Vector2)
 signal dish_rotate_requested(uid: int)
 signal dish_to_storage_requested(uid: int)
+signal dish_inspect_requested(uid: int)
+signal relic_clicked(relic_id: String)
+signal board_guide_requested()
 signal empty_cell_clicked(cell_pos: Vector2i)
 signal instant_fuse_requested(link_index: int)
 signal pouch_place_requested(pos: Vector2i, rotation: int)
 signal pouch_rotate_requested()
 signal pouch_auto_place_requested()
-signal chef_switch_requested()
 signal lobby_requested()
 
 var run_state: RunStateV2 = null
@@ -36,6 +38,8 @@ var _drag_rot: int = 0
 var _drag_ignore_uid: int = -1
 var _drag_hover_cell: Vector2i = Vector2i(-1, -1)
 var _drag_can_place: bool = false
+var _drag_can_swap: bool = false
+var _drag_swap_uids: Array[int] = []
 var _drag_merge_target: V2Types.DishInstance = null
 
 # Local pointer drag initiation
@@ -49,6 +53,9 @@ var _active_star_links: int = 0
 var _fusion_dish_count: int = 0
 var _fusion_links: Array[V2Types.FusionLink] = []
 var _fusion_badge_rects: Array[Rect2] = []
+var _fusion_strip_rects: Array[Dictionary] = [] # {"rect": Rect2, "index": int}
+var _relic_hit_rects: Array[Dictionary] = [] # {"rect": Rect2, "id": String}
+var _fusion_vfx: Array[Dictionary] = [] # {"a": Vector2, "b": Vector2, "c": Vector2, "t": float}
 var _stamina_gen_ps: float = 1.55
 var _stamina_use_ps: float = 0.0
 
@@ -59,8 +66,10 @@ var _tile_by_uid: Dictionary = {} # uid -> DishTileV2
 
 var _btn_rotate: Button = null
 var _btn_store: Button = null
+var _btn_inspect: Button = null
 var _btn_fuse: Button = null
 var _btn_auto_pouch: Button = null
+var _btn_guide: Button = null
 var _btn_chef: Button = null
 
 
@@ -85,6 +94,15 @@ func _ready() -> void:
 
 
 func _build_buttons() -> void:
+	_btn_guide = Button.new()
+	_btn_guide.text = "规则"
+	_btn_guide.focus_mode = Control.FOCUS_NONE
+	_btn_guide.z_index = 8
+	_btn_guide.add_theme_font_size_override("font_size", 12)
+	_btn_guide.pressed.connect(func() -> void: board_guide_requested.emit())
+	UiThemeV2.style_action_button(_btn_guide, UiThemeV2.CREAM_CARD, UiThemeV2.CREAM_WARM, UiThemeV2.COCOA_DARK)
+	add_child(_btn_guide)
+
 	_btn_chef = Button.new()
 	_btn_chef.text = "< 回大厅"
 	_btn_chef.focus_mode = Control.FOCUS_NONE
@@ -108,6 +126,14 @@ func _build_buttons() -> void:
 	_btn_store.add_theme_font_size_override("font_size", 13)
 	_btn_store.pressed.connect(_on_store_btn_pressed)
 	add_child(_btn_store)
+
+	_btn_inspect = Button.new()
+	_btn_inspect.text = "详情"
+	_btn_inspect.focus_mode = Control.FOCUS_NONE
+	_btn_inspect.z_index = 8
+	_btn_inspect.add_theme_font_size_override("font_size", 13)
+	_btn_inspect.pressed.connect(_on_inspect_btn_pressed)
+	add_child(_btn_inspect)
 
 	_btn_fuse = Button.new()
 	_btn_fuse.text = "2金催熟"
@@ -134,18 +160,18 @@ func _notification(what: int) -> void:
 func _layout_board() -> void:
 	var w: float = maxf(360.0, size.x)
 	var h: float = maxf(320.0, size.y)
-	var top_bar_h: float = 36.0
-	var bottom_bar_h: float = 46.0
-	var avail_w: float = w - 28.0
-	var avail_h: float = maxf(220.0, h - top_bar_h - bottom_bar_h - 18.0)
+	var top_area_h: float = 72.0 # Row 1 (status/buttons) + Row 2 (unified relics & fusion strip)
+	var bottom_bar_h: float = 44.0
+	var avail_w: float = w - 34.0
+	var avail_h: float = maxf(220.0, h - top_area_h - bottom_bar_h - 18.0)
 
 	cell_px = floorf(minf(avail_w / float(V2Types.GRID_COLS), avail_h / float(V2Types.GRID_ROWS)))
-	cell_px = clampf(cell_px, 54.0, 76.0)
+	cell_px = clampf(cell_px, 56.0, 108.0)
 
 	var grid_w: float = cell_px * float(V2Types.GRID_COLS)
 	var grid_h: float = cell_px * float(V2Types.GRID_ROWS)
 	var gx: float = floorf((w - grid_w) * 0.5)
-	var gy: float = floorf(top_bar_h + 8.0 + (avail_h - grid_h) * 0.5)
+	var gy: float = floorf(top_area_h + 6.0 + (avail_h - grid_h) * 0.5)
 	board_origin = Vector2(gx, gy)
 
 	if _tiles_root != null:
@@ -155,10 +181,13 @@ func _layout_board() -> void:
 		_overlay_layer.position = Vector2.ZERO
 		_overlay_layer.size = Vector2(w, h)
 
-	# Top-right compact Chef switcher chip
+	# Top-right compact Guide + Back-to-Lobby buttons
 	if _btn_chef != null:
-		_btn_chef.position = Vector2(w - 114.0, 6.0)
-		_btn_chef.size = Vector2(100.0, 28.0)
+		_btn_chef.position = Vector2(w - 98.0, 4.0)
+		_btn_chef.size = Vector2(84.0, 29.0)
+	if _btn_guide != null:
+		_btn_guide.position = Vector2(w - 160.0, 4.0)
+		_btn_guide.size = Vector2(56.0, 29.0)
 
 	# Bottom-right contextual action buttons inside inspect strip
 	var bar_y: float = h - bottom_bar_h + 6.0
@@ -175,6 +204,9 @@ func _layout_board() -> void:
 	if _btn_store != null:
 		_btn_store.position = Vector2(w - 236.0, bar_y)
 		_btn_store.size = Vector2(62.0, btn_h)
+	if _btn_inspect != null:
+		_btn_inspect.position = Vector2(w - 294.0, bar_y)
+		_btn_inspect.size = Vector2(52.0, btn_h)
 
 	_reposition_tiles()
 	_refresh_buttons_visibility()
@@ -241,6 +273,8 @@ func update_drag_preview(
 	_drag_rot = posmod(rotation, 4)
 	_drag_ignore_uid = ignore_uid
 	_drag_can_place = false
+	_drag_can_swap = false
+	_drag_swap_uids.clear()
 	_drag_merge_target = null
 	_drag_hover_cell = Vector2i(-1, -1)
 
@@ -260,6 +294,13 @@ func update_drag_preview(
 					probe.dish_id = _drag_def.id
 					probe.star = 1
 				_drag_can_place = grid.can_place(probe, anchor, _drag_rot, ignore_uid)
+				if not _drag_can_place and _drag_inst != null:
+					var swap_plan: Dictionary = grid.plan_swap_place(_drag_inst, anchor, _drag_rot)
+					if bool(swap_plan.get("ok", false)) and bool(swap_plan.get("is_swap", false)):
+						_drag_can_swap = true
+						var ouids: Array = swap_plan.get("overlapped_uids", []) as Array
+						for ov: Variant in ouids:
+							_drag_swap_uids.append(int(ov))
 
 	_update_tile_selection_and_star_highlights()
 	queue_redraw()
@@ -274,6 +315,8 @@ func clear_drag_preview() -> void:
 	_drag_ignore_uid = -1
 	_drag_hover_cell = Vector2i(-1, -1)
 	_drag_can_place = false
+	_drag_can_swap = false
+	_drag_swap_uids.clear()
 	_drag_merge_target = null
 	_press_candidate_uid = -1
 	_press_is_dragging = false
@@ -291,6 +334,7 @@ func get_drag_drop_target() -> Dictionary:
 	return {
 		"cell": _drag_hover_cell,
 		"can_place": _drag_can_place,
+		"can_swap": _drag_can_swap,
 		"merge_target": _drag_merge_target,
 		"rotation": _drag_rot,
 	}
@@ -399,6 +443,26 @@ func sync_battle_cooldowns(sim: BattleSim) -> void:
 		var tile: DishTileV2 = _tile_by_uid[uid_key] as DishTileV2
 		if tile != null:
 			tile.set_cooldown_ratio(sim.get_item_cd_ratio(uid))
+			tile.set_frost_ratio(sim.get_item_frost_ratio(uid))
+
+
+func play_fusion_vfx(pos_a: Vector2, pos_b: Vector2, pos_center: Vector2) -> void:
+	_fusion_vfx.append({
+		"a": pos_a,
+		"b": pos_b,
+		"c": pos_center,
+		"t": 0.0,
+	})
+	if _overlay_layer != null:
+		_overlay_layer.queue_redraw()
+
+
+func get_tile_local_center(uid: int) -> Vector2:
+	if _tile_by_uid.has(uid):
+		var t: DishTileV2 = _tile_by_uid[uid] as DishTileV2
+		if t != null:
+			return t.position + t.pivot_offset
+	return board_origin + Vector2(cell_px * 3.0, cell_px * 2.5)
 
 
 func trigger_dish_fire(uid: int, is_crit: bool) -> void:
@@ -478,6 +542,22 @@ func _gui_input(event: InputEvent) -> void:
 						accept_event()
 						return
 
+				# 1a. Check clickable unified fusion strip chips above tray
+				for fs: Dictionary in _fusion_strip_rects:
+					var fr: Rect2 = fs["rect"] as Rect2
+					if fr.has_point(mb.position):
+						instant_fuse_requested.emit(int(fs["index"]))
+						accept_event()
+						return
+
+				# 1b. Check clickable owned relic chips in unified top strip
+				for rh: Dictionary in _relic_hit_rects:
+					var rr: Rect2 = rh["rect"] as Rect2
+					if rr.has_point(mb.position):
+						relic_clicked.emit(str(rh["id"]))
+						accept_event()
+						return
+
 				# 2. Check dish hit on 6x5 grid
 				var c: Vector2i = _local_to_cell(mb.position)
 				if grid.is_in_bounds(c):
@@ -513,7 +593,20 @@ func _gui_input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	_anim_time += delta
-	if not _fusion_links.is_empty() or _pouch_def != null or _drag_active or selected_uid >= 0:
+	var has_vfx: bool = false
+	if not _fusion_vfx.is_empty():
+		var i: int = _fusion_vfx.size() - 1
+		while i >= 0:
+			var fx: Dictionary = _fusion_vfx[i]
+			var t: float = float(fx["t"]) + delta / 0.55
+			if t >= 1.0:
+				_fusion_vfx.remove_at(i)
+			else:
+				fx["t"] = t
+				_fusion_vfx[i] = fx
+				has_vfx = true
+			i -= 1
+	if has_vfx or not _fusion_links.is_empty() or _pouch_def != null or _drag_active or selected_uid >= 0:
 		if _overlay_layer != null:
 			_overlay_layer.queue_redraw()
 
@@ -598,6 +691,11 @@ func _refresh_buttons_visibility() -> void:
 		if run_state != null:
 			_btn_chef.text = "< 回大厅"
 			UiThemeV2.style_action_button(_btn_chef, UiThemeV2.CREAM_CARD, UiThemeV2.CREAM_BG, UiThemeV2.COCOA_DARK)
+	if _btn_guide != null:
+		var w_cur: float = maxf(360.0, size.x)
+		var chef_vis: bool = (_btn_chef != null and _btn_chef.visible)
+		_btn_guide.position = Vector2(w_cur - (160.0 if chef_vis else 70.0), 4.0)
+		_btn_guide.size = Vector2(56.0, 29.0)
 
 	var in_pouch: bool = (not battle_active and _pouch_def != null)
 	var has_sel: bool = (not battle_active and not in_pouch and selected_uid >= 0 and grid != null and grid.get_item_by_uid(selected_uid) != null)
@@ -616,6 +714,10 @@ func _refresh_buttons_visibility() -> void:
 		var can_store: bool = (grid != null and grid.storage.size() < V2Types.STORAGE_CAPACITY)
 		_btn_store.disabled = not can_store
 		UiThemeV2.style_action_button(_btn_store, UiThemeV2.CREAM_WARM, UiThemeV2.CREAM_CARD, UiThemeV2.COCOA_DARK)
+
+	if _btn_inspect != null:
+		_btn_inspect.visible = has_sel
+		UiThemeV2.style_action_button(_btn_inspect, UiThemeV2.RARITY_RARE_BG, UiThemeV2.CREAM_BG, UiThemeV2.COCOA_DARK)
 
 	if _btn_fuse != null:
 		_btn_fuse.visible = has_fuse
@@ -637,6 +739,11 @@ func _on_rotate_btn_pressed() -> void:
 func _on_store_btn_pressed() -> void:
 	if selected_uid >= 0:
 		dish_to_storage_requested.emit(selected_uid)
+
+
+func _on_inspect_btn_pressed() -> void:
+	if selected_uid >= 0:
+		dish_inspect_requested.emit(selected_uid)
 
 
 func _on_fuse_btn_pressed() -> void:
@@ -688,9 +795,10 @@ func _draw() -> void:
 	var w: float = size.x
 	var h: float = size.y
 
-	# 1. Top Strategy Info Bar (Zero Score Spoiler: Grid, Stars, Fusions, Stamina Balance)
-	var hdr_rect := Rect2(Vector2(14.0, 5.0), Vector2(w - 134.0, 30.0))
-	UiThemeV2.draw_rounded_box(self, hdr_rect, Color(1.0, 0.968, 0.910, 0.96), UiThemeV2.WOOD_DARK, 11.0, 2.0)
+	# 1. Top Strategy Info Bar (soft layered surface — cuts heavy nested border noise!)
+	var chef_btn_vis: bool = (_btn_chef != null and _btn_chef.visible)
+	var hdr_rect := Rect2(Vector2(14.0, 4.0), Vector2(w - (180.0 if chef_btn_vis else 90.0), 29.0))
+	UiThemeV2.draw_soft_pill(self, hdr_rect, Color(1.0, 0.974, 0.928, 0.95), Color(0.72, 0.56, 0.40, 0.45), 10.0, false)
 
 	var unlocked_cnt: int = grid.get_unlocked_count()
 	var total_cells: int = V2Types.GRID_COLS * V2Types.GRID_ROWS
@@ -703,15 +811,14 @@ func _draw() -> void:
 		stam_col = UiThemeV2.COL_BAKERY
 		stam_status = "均衡"
 
-	var left_txt: String = "便当格 %d/%d  ·  星标联动 %d  ·  融合线 %d" % [
+	var left_txt: String = "便当 %d/%d · 星标联动 %d" % [
 		unlocked_cnt,
 		total_cells,
 		_active_star_links,
-		_fusion_links.size(),
 	]
 	draw_string(
 		f_bold,
-		Vector2(hdr_rect.position.x + 10.0, hdr_rect.position.y + 20.5),
+		Vector2(hdr_rect.position.x + 10.0, hdr_rect.position.y + 19.5),
 		left_txt,
 		HORIZONTAL_ALIGNMENT_LEFT,
 		hdr_rect.size.x - 196.0,
@@ -720,7 +827,7 @@ func _draw() -> void:
 	)
 
 	# Stamina balance pill inside header
-	var stam_pill := Rect2(Vector2(hdr_rect.end.x - 188.0, hdr_rect.position.y + 4.0), Vector2(182.0, 22.0))
+	var stam_pill := Rect2(Vector2(hdr_rect.end.x - 188.0, hdr_rect.position.y + 3.5), Vector2(182.0, 22.0))
 	UiThemeV2.draw_rounded_box(self, stam_pill, Color(stam_col.r, stam_col.g, stam_col.b, 0.16), stam_col, 8.0, 1.4)
 	var stam_txt: String = "火候 %s (+%.1f/-%.1f/s)" % [stam_status, _stamina_gen_ps, _stamina_use_ps]
 	draw_string(
@@ -733,18 +840,19 @@ func _draw() -> void:
 		stam_col.darkened(0.18)
 	)
 
-	# 2. Wooden Bento Tray Outer & Inner Frame
+	# 1b. Unified Compact Relic & Active Fusion Strip (replaces cluttered left/right sidebars!)
+	_draw_unified_utility_strip(w)
+
+	# 2. Wooden Bento Tray Outer & Inner Frame (grounded drop shadow + handcrafted wood depth!)
 	var grid_w: float = cell_px * float(V2Types.GRID_COLS)
 	var grid_h: float = cell_px * float(V2Types.GRID_ROWS)
-	var tray_outer := Rect2(board_origin - Vector2(10.0, 10.0), Vector2(grid_w + 20.0, grid_h + 20.0))
-	UiThemeV2.draw_rounded_box(self, tray_outer, UiThemeV2.WOOD_LIGHT, UiThemeV2.COCOA_DARK, 18.0, 3.0)
-	var tray_inner := Rect2(board_origin - Vector2(4.0, 4.0), Vector2(grid_w + 8.0, grid_h + 8.0))
-	UiThemeV2.draw_rounded_box(self, tray_inner, Color(0.845, 0.720, 0.560, 0.94), UiThemeV2.WOOD_DARK, 12.0, 1.6)
+	var tray_outer := Rect2(board_origin - Vector2(9.0, 9.0), Vector2(grid_w + 18.0, grid_h + 18.0))
+	UiThemeV2.draw_rounded_box(self, Rect2(tray_outer.position + Vector2(0.0, 5.0), tray_outer.size), Color(0.24, 0.14, 0.08, 0.22), Color(0, 0, 0, 0), 18.0, 0.0)
+	UiThemeV2.draw_rounded_box(self, tray_outer, UiThemeV2.WOOD_LIGHT, UiThemeV2.COCOA_DARK, 18.0, 2.8)
+	var tray_inner := Rect2(board_origin - Vector2(3.5, 3.5), Vector2(grid_w + 7.0, grid_h + 7.0))
+	UiThemeV2.draw_rounded_box(self, tray_inner, Color(0.845, 0.720, 0.560, 0.94), Color(0.58, 0.40, 0.24, 0.65), 12.0, 1.4)
 
-	# Left & Right subtle decorative pouch legend cards on wide margins (720px has ~134px on each side!)
-	_draw_flank_legends(tray_outer)
-
-	# 3. 6x5 Grid Cells (Locked vs Normal / Haste / Sweet / Fortune)
+	# 3. 6x5 Grid Cells (soft recessed wood pockets for locked cells, warm tactile slots for unlocked!)
 	for y: int in range(V2Types.GRID_ROWS):
 		for x: int in range(V2Types.GRID_COLS):
 			var pos := Vector2i(x, y)
@@ -752,8 +860,10 @@ func _draw() -> void:
 			var cell_r: Rect2 = _cell_rect(pos, 2.8)
 			var fill_c: Color = UiThemeV2.get_cell_fill(kind)
 			var acc_c: Color = UiThemeV2.get_cell_accent(kind)
-			var bw: float = 1.4 if kind == V2Types.CellKind.LOCKED else 2.2
-			UiThemeV2.draw_rounded_box(self, cell_r, fill_c, acc_c, 10.0, bw)
+			if kind == V2Types.CellKind.LOCKED:
+				UiThemeV2.draw_rounded_box(self, cell_r, Color(0.79, 0.67, 0.52, 0.58), Color(0.62, 0.48, 0.34, 0.28), 10.0, 1.0)
+			else:
+				UiThemeV2.draw_rounded_box(self, cell_r, fill_c, acc_c, 10.0, 1.8)
 
 			var cc: Vector2 = cell_r.get_center()
 			if kind == V2Types.CellKind.LOCKED:
@@ -771,11 +881,12 @@ func _draw() -> void:
 				UiThemeV2.draw_status_icon(self, "gold", cc, 10.0)
 				draw_string(f_bold, Vector2(cell_r.position.x, cell_r.end.y - 5.0), "聚宝", HORIZONTAL_ALIGNMENT_CENTER, cell_r.size.x, 9, UiThemeV2.COL_FORTUNE.darkened(0.22))
 
-	# 4. Bottom Selected Dish / Mode Detail Pill
+	# 4. Bottom Selected Dish / Mode Detail Pill (clean airy parchment bar)
 	var info_rect := Rect2(Vector2(14.0, h - 43.0), Vector2(w - 28.0, 38.0))
-	var info_border: Color = UiThemeV2.COL_SUCCESS if _pouch_def != null else UiThemeV2.WOOD_DARK
-	var info_bg: Color = Color(0.935, 0.992, 0.945, 0.98) if _pouch_def != null else Color(0.996, 0.968, 0.918, 0.96)
-	UiThemeV2.draw_rounded_box(self, info_rect, info_bg, info_border, 12.0, 2.0)
+	if _pouch_def != null:
+		UiThemeV2.draw_rounded_box(self, info_rect, Color(0.935, 0.992, 0.945, 0.98), UiThemeV2.COL_SUCCESS, 12.0, 2.0)
+	else:
+		UiThemeV2.draw_soft_pill(self, info_rect, Color(0.998, 0.974, 0.932, 0.95), Color(0.72, 0.56, 0.40, 0.45), 12.0, false)
 
 	var left_btn_x: float = info_rect.end.x - 10.0
 	if _btn_fuse != null and _btn_fuse.visible:
@@ -786,6 +897,8 @@ func _draw() -> void:
 		left_btn_x = minf(left_btn_x, _btn_rotate.position.x)
 	if _btn_store != null and _btn_store.visible:
 		left_btn_x = minf(left_btn_x, _btn_store.position.x)
+	if _btn_inspect != null and _btn_inspect.visible:
+		left_btn_x = minf(left_btn_x, _btn_inspect.position.x)
 	var text_w: float = maxf(120.0, left_btn_x - (info_rect.position.x + 12.0) - 10.0)
 
 	var detail_str: String = _build_bottom_detail_text()
@@ -803,90 +916,62 @@ func _draw() -> void:
 	)
 
 
-func _draw_flank_legends(tray_outer: Rect2) -> void:
+func _draw_unified_utility_strip(w: float) -> void:
+	_relic_hit_rects.clear()
+	_fusion_strip_rects.clear()
 	var f_bold: Font = UiThemeV2.get_font_bold()
-	var left_space: float = tray_outer.position.x - 16.0
-	if left_space < 96.0:
-		return
+	var f_reg: Font = UiThemeV2.get_font_regular()
 
-	# Left flank: 4 Pouch Cell Kinds legend card
-	var leg_w: float = minf(114.0, left_space - 6.0)
-	var leg_h: float = 166.0
-	var leg_rect := Rect2(Vector2(12.0, tray_outer.position.y + 8.0), Vector2(leg_w, leg_h))
-	UiThemeV2.draw_rounded_box(self, leg_rect, Color(1.0, 0.968, 0.914, 0.92), UiThemeV2.WOOD_MID, 12.0, 1.8)
-	draw_string(f_bold, Vector2(leg_rect.position.x, leg_rect.position.y + 20.0), "功能格加成", HORIZONTAL_ALIGNMENT_CENTER, leg_w, 12, UiThemeV2.COCOA_DARK)
+	var strip_r := Rect2(Vector2(14.0, 37.0), Vector2(w - 28.0, 28.0))
+	UiThemeV2.draw_soft_pill(self, strip_r, Color(0.996, 0.962, 0.905, 0.90), Color(0.74, 0.58, 0.42, 0.38), 9.0, false)
 
-	var entries: Array[Array] = [
-		[V2Types.CellKind.NORMAL, "暖木", "基础格"],
-		[V2Types.CellKind.HASTE, "疾风", "+15%速"],
-		[V2Types.CellKind.SWEET, "糖霜", "+6护盾"],
-		[V2Types.CellKind.FORTUNE, "聚宝", "+1战金"],
-	]
-	for i: int in range(entries.size()):
-		var ey: float = leg_rect.position.y + 32.0 + float(i) * 32.0
-		var ck: int = int(entries[i][0])
-		var sw := Rect2(Vector2(leg_rect.position.x + 8.0, ey + 2.0), Vector2(18.0, 18.0))
-		UiThemeV2.draw_rounded_box(self, sw, UiThemeV2.get_cell_fill(ck), UiThemeV2.get_cell_accent(ck), 5.0, 1.6)
-		draw_string(f_bold, Vector2(leg_rect.position.x + 30.0, ey + 15.0), "%s %s" % [str(entries[i][1]), str(entries[i][2])], HORIZONTAL_ALIGNMENT_LEFT, leg_w - 34.0, 11, UiThemeV2.COCOA_MID)
+	var mid_x: float = strip_r.position.x + strip_r.size.x * 0.54
+	draw_line(Vector2(mid_x, strip_r.position.y + 5.0), Vector2(mid_x, strip_r.end.y - 5.0), Color(0.75, 0.60, 0.45, 0.55), 1.4)
 
-	# Left lower card: Owned Chef Relics summary
-	if run_state != null:
-		var rel_rect := Rect2(Vector2(12.0, leg_rect.end.y + 10.0), Vector2(leg_w, maxf(104.0, tray_outer.end.y - leg_rect.end.y - 18.0)))
-		UiThemeV2.draw_rounded_box(self, rel_rect, Color(1.0, 0.965, 0.905, 0.92), UiThemeV2.WOOD_MID, 12.0, 1.8)
-		draw_string(f_bold, Vector2(rel_rect.position.x, rel_rect.position.y + 20.0), "主厨秘技(%d)" % run_state.relics.size(), HORIZONTAL_ALIGNMENT_CENTER, leg_w, 12, UiThemeV2.COCOA_DARK)
-		if run_state.relics.is_empty():
-			draw_string(UiThemeV2.get_font_regular(), Vector2(rel_rect.position.x + 6.0, rel_rect.position.y + 52.0), "过第3/6/8关", HORIZONTAL_ALIGNMENT_CENTER, leg_w - 12.0, 11, UiThemeV2.COCOA_SOFT)
-			draw_string(UiThemeV2.get_font_regular(), Vector2(rel_rect.position.x + 6.0, rel_rect.position.y + 70.0), "3选1解锁", HORIZONTAL_ALIGNMENT_CENTER, leg_w - 12.0, 11, UiThemeV2.COCOA_SOFT)
-		else:
-			for i: int in range(mini(4, run_state.relics.size())):
-				var rdef: V2Types.RelicDef = catalog.get_relic(run_state.relics[i])
-				if rdef == null:
-					continue
-				var ry: float = rel_rect.position.y + 30.0 + float(i) * 28.0
-				var pill := Rect2(Vector2(rel_rect.position.x + 6.0, ry), Vector2(leg_w - 12.0, 22.0))
-				UiThemeV2.draw_rounded_box(self, pill, UiThemeV2.get_rarity_bg(rdef.rarity), UiThemeV2.get_rarity_border(rdef.rarity), 7.0, 1.4)
-				draw_string(f_bold, Vector2(pill.position.x + 2.0, pill.position.y + 15.5), rdef.display_name, HORIZONTAL_ALIGNMENT_CENTER, pill.size.x - 4.0, 11, UiThemeV2.COCOA_DARK)
+	# Left half: Owned Chef Relics horizontal clickable pills
+	var rel_x: float = strip_r.position.x + 8.0
+	var rel_max_x: float = mid_x - 8.0
+	var relic_count: int = run_state.relics.size() if run_state != null else 0
+	draw_string(f_bold, Vector2(rel_x, strip_r.position.y + 18.5), "秘技", HORIZONTAL_ALIGNMENT_LEFT, 32.0, 12, UiThemeV2.COCOA_MID)
+	rel_x += 34.0
+	if relic_count == 0 or run_state == null or catalog == null:
+		draw_string(f_reg, Vector2(rel_x, strip_r.position.y + 18.5), "过第 3/6/8 关 3 选 1 解锁", HORIZONTAL_ALIGNMENT_LEFT, rel_max_x - rel_x, 11, UiThemeV2.COCOA_SOFT)
+	else:
+		var avail_rw: float = maxf(60.0, rel_max_x - rel_x)
+		var show_cnt: int = mini(5, relic_count)
+		var gap_r: float = 4.0
+		var pill_w: float = minf(76.0, floorf((avail_rw - gap_r * float(show_cnt - 1)) / float(show_cnt)))
+		var f_sz: int = 11 if pill_w >= 62.0 else 9
+		for i: int in range(show_cnt):
+			var rid: String = run_state.relics[i]
+			var rdef: V2Types.RelicDef = catalog.get_relic(rid)
+			if rdef == null:
+				continue
+			var pr := Rect2(Vector2(rel_x + float(i) * (pill_w + gap_r), strip_r.position.y + 3.5), Vector2(pill_w, 21.0))
+			UiThemeV2.draw_rounded_box(self, pr, UiThemeV2.get_rarity_bg(rdef.rarity), UiThemeV2.get_rarity_border(rdef.rarity), 6.0, 1.3)
+			draw_string(f_bold, Vector2(pr.position.x + 2.0, pr.position.y + 15.0), rdef.display_name, HORIZONTAL_ALIGNMENT_CENTER, pr.size.x - 4.0, f_sz, UiThemeV2.COCOA_DARK)
+			_relic_hit_rects.append({"rect": pr, "id": rid})
 
-	# Right flank: Active Fusion Recipes & Quick Tip card
-	var right_x: float = tray_outer.end.x + 8.0
-	var right_w: float = size.x - right_x - 12.0
-	if right_w >= 96.0:
-		var tip_rect := Rect2(Vector2(right_x, tray_outer.position.y + 8.0), Vector2(right_w, tray_outer.size.y - 16.0))
-		UiThemeV2.draw_rounded_box(self, tip_rect, Color(1.0, 0.968, 0.914, 0.92), UiThemeV2.WOOD_MID, 12.0, 1.8)
-		draw_string(f_bold, Vector2(tip_rect.position.x, tip_rect.position.y + 20.0), "金色融合线", HORIZONTAL_ALIGNMENT_CENTER, right_w, 12, UiThemeV2.COCOA_DARK)
-		if _fusion_links.is_empty():
-			var lines: Array[String] = [
-				"相邻摆放配方",
-				"自动拉出金线",
-				"",
-				"战后免费进化",
-				"传说级大料理!",
-				"",
-				"也可花2金",
-				"立刻提前催熟",
-			]
-			for li: int in range(lines.size()):
-				draw_string(
-					UiThemeV2.get_font_regular(),
-					Vector2(tip_rect.position.x + 4.0, tip_rect.position.y + 46.0 + float(li) * 22.0),
-					lines[li],
-					HORIZONTAL_ALIGNMENT_CENTER,
-					right_w - 8.0,
-					11,
-					UiThemeV2.COCOA_MID
-				)
-		else:
-			for fi: int in range(mini(3, _fusion_links.size())):
-				var lk: V2Types.FusionLink = _fusion_links[fi]
-				var fy: float = tip_rect.position.y + 32.0 + float(fi) * 86.0
-				var fcard := Rect2(Vector2(tip_rect.position.x + 6.0, fy), Vector2(right_w - 12.0, 76.0))
-				UiThemeV2.draw_rounded_box(self, fcard, UiThemeV2.RARITY_LEGEND_BG, UiThemeV2.RARITY_LEGEND_BORDER, 10.0, 1.8)
-				var res_def: V2Types.DishDef = catalog.get_dish(lk.recipe.result_dish_id)
-				var rname: String = res_def.display_name if res_def != null else lk.recipe.display_name
-				UiThemeV2.draw_sparkle(self, Vector2(fcard.get_center().x, fcard.position.y + 15.0), 7.0, UiThemeV2.RARITY_LEGEND_BORDER)
-				draw_string(f_bold, Vector2(fcard.position.x + 3.0, fcard.position.y + 39.0), rname, HORIZONTAL_ALIGNMENT_CENTER, fcard.size.x - 6.0, 11, UiThemeV2.COCOA_DARK)
-				draw_string(UiThemeV2.get_font_regular(), Vector2(fcard.position.x + 3.0, fcard.position.y + 56.0), "战后自动融合", HORIZONTAL_ALIGNMENT_CENTER, fcard.size.x - 6.0, 10, UiThemeV2.COL_BAKERY.darkened(0.15))
-				draw_string(f_bold, Vector2(fcard.position.x + 3.0, fcard.position.y + 70.0), "点金标2金催熟", HORIZONTAL_ALIGNMENT_CENTER, fcard.size.x - 6.0, 10, UiThemeV2.COCOA_MID)
+	# Right half: Active Golden Fusion Line quick-fuse pill(s)
+	var fx0: float = mid_x + 8.0
+	var fw_avail: float = strip_r.end.x - fx0 - 8.0
+	if _fusion_links.is_empty():
+		UiThemeV2.draw_sparkle(self, Vector2(fx0 + 7.0, strip_r.get_center().y), 5.0, UiThemeV2.COCOA_SOFT)
+		draw_string(f_reg, Vector2(fx0 + 18.0, strip_r.position.y + 18.5), "融合线 0 · 相邻配方自动拉金线", HORIZONTAL_ALIGNMENT_LEFT, fw_avail - 18.0, 11, UiThemeV2.COCOA_SOFT)
+	else:
+		var show_f: int = mini(2, _fusion_links.size())
+		var gap_f: float = 5.0
+		var fp_w: float = floorf((fw_avail - gap_f * float(show_f - 1)) / float(show_f))
+		for fi: int in range(show_f):
+			var lk: V2Types.FusionLink = _fusion_links[fi]
+			var res_def: V2Types.DishDef = catalog.get_dish(lk.recipe.result_dish_id)
+			var rname: String = res_def.display_name if res_def != null else lk.recipe.display_name
+			var fpr := Rect2(Vector2(fx0 + float(fi) * (fp_w + gap_f), strip_r.position.y + 3.0), Vector2(fp_w, 22.0))
+			UiThemeV2.draw_rounded_box(self, fpr, UiThemeV2.RARITY_LEGEND_BG, UiThemeV2.RARITY_LEGEND_BORDER, 7.0, 1.5)
+			UiThemeV2.draw_sparkle(self, Vector2(fpr.position.x + 10.0, fpr.get_center().y), 5.0, UiThemeV2.RARITY_LEGEND_BORDER)
+			var flabel: String = "%s · 2金催熟" % rname if show_f == 1 else rname
+			draw_string(f_bold, Vector2(fpr.position.x + 18.0, fpr.position.y + 15.5), flabel, HORIZONTAL_ALIGNMENT_LEFT, fpr.size.x - 22.0, 11, Color(0.45, 0.24, 0.04, 1.0))
+			_fusion_strip_rects.append({"rect": fpr, "index": fi})
 
 
 func _build_bottom_detail_text() -> String:
@@ -910,7 +995,7 @@ func _build_bottom_detail_text() -> String:
 				]
 	if battle_active:
 		return "实时激战中！水波与扇形弧线为各料理冷却进度，美食弹丸自动齐射"
-	return "拖拽料理排兵布阵 · 同星叠放升星 · 相邻配方拉出金色融合线"
+	return "拖拽可直接互换位置 · 同星叠放升星 · 相邻配方自动拉金线"
 
 
 # --- Overlay Drawing (Flowing Golden Fusion Lines, Star Beams, Pouch/Drag Ghosts) ---
@@ -935,6 +1020,34 @@ func _draw_overlay() -> void:
 	# 4. Pouch Placement Ghost Preview
 	if not battle_active and _pouch_def != null:
 		_draw_pouch_ghost_overlay()
+
+	# 5. Legendary Fusion Convergence Burst VFX (0.55s)
+	if not _fusion_vfx.is_empty():
+		_draw_fusion_vfx_overlay()
+
+
+func _draw_fusion_vfx_overlay() -> void:
+	for fx: Dictionary in _fusion_vfx:
+		var t: float = clampf(float(fx["t"]), 0.0, 1.0)
+		var pa: Vector2 = fx["a"] as Vector2
+		var pb: Vector2 = fx["b"] as Vector2
+		var pc: Vector2 = fx["c"] as Vector2
+		if t < 0.55:
+			var p: float = t / 0.55
+			var ease_p: float = p * p
+			var cur_a: Vector2 = pa.lerp(pc, ease_p)
+			var cur_b: Vector2 = pb.lerp(pc, ease_p)
+			_overlay_layer.draw_circle(cur_a, 16.0 * (1.0 - p * 0.3), Color(1.0, 0.86, 0.25, 0.85))
+			_overlay_layer.draw_circle(cur_b, 16.0 * (1.0 - p * 0.3), Color(1.0, 0.94, 0.55, 0.85))
+			UiThemeV2.draw_sparkle(_overlay_layer, cur_a, 14.0, Color(1.0, 0.98, 0.80, 0.95))
+			UiThemeV2.draw_sparkle(_overlay_layer, cur_b, 14.0, Color(1.0, 0.98, 0.80, 0.95))
+		else:
+			var bp: float = (t - 0.55) / 0.45
+			var rad: float = lerpf(18.0, 96.0, 1.0 - pow(1.0 - bp, 2.0))
+			var alpha: float = (1.0 - bp)
+			_overlay_layer.draw_circle(pc, rad * 0.58, Color(1.0, 0.92, 0.48, 0.50 * alpha))
+			_overlay_layer.draw_arc(pc, rad, 0.0, TAU, 32, Color(1.0, 0.82, 0.16, alpha), 5.0 * alpha, true)
+			UiThemeV2.draw_sparkle(_overlay_layer, pc, 26.0 * (1.0 - bp * 0.4), Color(1.0, 0.98, 0.82, alpha))
 
 
 func _draw_fusion_links_overlay() -> void:
@@ -1107,12 +1220,51 @@ func _draw_drag_ghost_overlay() -> void:
 		return
 
 	var offsets: Array[Vector2i] = V2Types.rotate_shape(_drag_def.shape_kind, _drag_rot)
-	var fill_c: Color = Color(0.24, 0.78, 0.44, 0.32) if _drag_can_place else Color(0.92, 0.24, 0.22, 0.32)
-	var border_c: Color = UiThemeV2.COL_SUCCESS if _drag_can_place else UiThemeV2.COL_DANGER
+	var fill_c: Color = Color(0.92, 0.24, 0.22, 0.32)
+	var border_c: Color = UiThemeV2.COL_DANGER
+	if _drag_can_place:
+		fill_c = Color(0.24, 0.78, 0.44, 0.32)
+		border_c = UiThemeV2.COL_SUCCESS
+	elif _drag_can_swap:
+		fill_c = Color(0.24, 0.62, 0.94, 0.34)
+		border_c = UiThemeV2.COL_SHIELD
+
+	var all_in_bounds: bool = true
+	var min_c := Vector2i(99, 99)
+	var max_c := Vector2i(-99, -99)
+	var center_sum_g := Vector2.ZERO
+	var valid_cnt: int = 0
 	for o: Vector2i in offsets:
 		var c: Vector2i = _drag_hover_cell + o
 		if grid.is_in_bounds(c):
-			UiThemeV2.draw_rounded_box(_overlay_layer, _cell_rect(c, 2.5), fill_c, border_c, 11.0, 3.0)
+			min_c.x = mini(min_c.x, c.x)
+			min_c.y = mini(min_c.y, c.y)
+			max_c.x = maxi(max_c.x, c.x)
+			max_c.y = maxi(max_c.y, c.y)
+			center_sum_g += _cell_center(c)
+			valid_cnt += 1
+		else:
+			all_in_bounds = false
+
+	var span_area: int = (max_c.x - min_c.x + 1) * (max_c.y - min_c.y + 1)
+	if all_in_bounds and valid_cnt > 0 and span_area == offsets.size():
+		# Draw ONE unified multi-cell ghost rectangle (zero gap between 1x2 / 2x1 cells!)
+		var ur := Rect2(
+			board_origin + Vector2(float(min_c.x) * cell_px + 2.5, float(min_c.y) * cell_px + 2.5),
+			Vector2(float(max_c.x - min_c.x + 1) * cell_px - 5.0, float(max_c.y - min_c.y + 1) * cell_px - 5.0)
+		)
+		UiThemeV2.draw_rounded_box(_overlay_layer, ur, fill_c, border_c, 12.0, 3.2)
+	else:
+		for o2: Vector2i in offsets:
+			var c2: Vector2i = _drag_hover_cell + o2
+			if grid.is_in_bounds(c2):
+				UiThemeV2.draw_rounded_box(_overlay_layer, _cell_rect(c2, 2.5), fill_c, border_c, 11.0, 3.0)
+
+	if _drag_can_swap and valid_cnt > 0:
+		var mid_g: Vector2 = center_sum_g / float(valid_cnt)
+		var sp_pill := Rect2(Vector2(mid_g.x - 50.0, mid_g.y - 13.0), Vector2(100.0, 26.0))
+		UiThemeV2.draw_rounded_box(_overlay_layer, sp_pill, UiThemeV2.COL_SHIELD, UiThemeV2.COCOA_DARK, 10.0, 2.0)
+		_overlay_layer.draw_string(f_bold, Vector2(sp_pill.position.x, sp_pill.position.y + 18.0), "松手互换位置", HORIZONTAL_ALIGNMENT_CENTER, sp_pill.size.x, 12, UiThemeV2.CREAM_BG)
 
 
 func _draw_pouch_ghost_overlay() -> void:

@@ -33,6 +33,8 @@ var _drag_offer_idx: int = -1
 var _drag_def: V2Types.DishDef = null
 var _drag_rot: int = 0
 var _drag_floating_tile: DishTileV2 = null
+var _drag_prev_x: float = 0.0
+var _drag_tilt: float = 0.0
 
 # UI Hierarchy
 var _bg_tex: Texture2D = null
@@ -41,7 +43,11 @@ var _arena: KitchenArenaView = null
 var _board: BagBoardV2 = null
 var _shop: ShopBarV2 = null
 var _drag_layer: Control = null
+var _drag_rotate_btn: Button = null
+var _tutorial_overlay: TutorialOverlayV2 = null
 var _recap_modal: BattleRecapModal = null
+var _event_modal: EventModalV2 = null
+var _inspector_popup: DishInspectorPopup = null
 var _lobby_view: LobbyViewV2 = null
 var _chef_select_view: ChefSelectViewV2 = null
 var _codex_view: CodexViewV2 = null
@@ -73,7 +79,9 @@ func _ready() -> void:
 
 	_build_ui()
 
-	if _capture_mode == "demo_video":
+	if _capture_mode == "v110":
+		_setup_v110_capture_showcase()
+	elif _capture_mode == "demo_video":
 		_setup_demo_video()
 	elif _capture_mode == "android_qa":
 		_setup_android_qa_capture()
@@ -88,6 +96,10 @@ func _ready() -> void:
 		_show_screen(AppScreen.LOBBY)
 		if _audio != null:
 			_audio.play_prep_bgm(0.60)
+		if meta_profile != null and meta_profile.should_show_update_notes():
+			meta_profile.mark_version_seen(MetaProfile.CURRENT_APP_VERSION, true)
+			if _lobby_view != null:
+				_lobby_view.open_update_notes_modal()
 
 
 func _parse_capture_arg() -> void:
@@ -110,6 +122,9 @@ func _parse_capture_arg() -> void:
 		elif arg == "--demo-video":
 			_capture_dir = "demo_video"
 			_capture_mode = "demo_video"
+		elif arg.begins_with("--v110-capture="):
+			_capture_dir = arg.trim_prefix("--v110-capture=").strip_edges()
+			_capture_mode = "v110"
 		elif arg.begins_with("--safe-area-sim="):
 			var raw: String = arg.trim_prefix("--safe-area-sim=").strip_edges()
 			var parts: PackedStringArray = raw.split(",")
@@ -138,12 +153,14 @@ func _build_ui() -> void:
 	_board.board_drag_started.connect(_on_board_drag_started)
 	_board.dish_rotate_requested.connect(_on_dish_rotate_requested)
 	_board.dish_to_storage_requested.connect(_on_dish_to_storage_requested)
+	_board.dish_inspect_requested.connect(_on_dish_inspect_requested)
+	_board.relic_clicked.connect(_on_relic_clicked)
+	_board.board_guide_requested.connect(_on_board_guide_requested)
 	_board.empty_cell_clicked.connect(_on_board_empty_cell_clicked)
 	_board.instant_fuse_requested.connect(_on_instant_fuse_requested)
 	_board.pouch_place_requested.connect(_on_pouch_place_requested)
 	_board.pouch_rotate_requested.connect(_on_pouch_rotate_requested)
 	_board.pouch_auto_place_requested.connect(_on_pouch_auto_place_requested)
-	_board.chef_switch_requested.connect(_on_chef_switch_requested)
 	_board.lobby_requested.connect(_on_board_lobby_requested)
 	add_child(_board)
 
@@ -166,24 +183,57 @@ func _build_ui() -> void:
 	_arena.speed_changed.connect(_on_speed_changed)
 	_arena.bgm_toggle_requested.connect(_on_bgm_toggle_requested)
 	_arena.sfx_toggle_requested.connect(_on_sfx_toggle_requested)
+	_arena.ultimate_requested.connect(_on_ultimate_requested)
+	_arena.auto_ult_toggled.connect(_on_auto_ult_toggled)
+	_arena.status_clicked.connect(_on_status_clicked)
 	add_child(_arena)
 	_arena.set_audio_manager(_audio)
+	if meta_profile != null:
+		_arena.set_auto_ult_state(meta_profile.auto_ult_enabled)
 
-	# 4. Floating Drag Ghost Layer
+	# 4. Floating Drag Ghost Layer + Mobile Mid-Drag Rotate Pill
 	_drag_layer = Control.new()
 	_drag_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_drag_layer.z_index = 35
 	add_child(_drag_layer)
 
+	_drag_rotate_btn = Button.new()
+	_drag_rotate_btn.text = "旋转"
+	_drag_rotate_btn.visible = false
+	_drag_rotate_btn.focus_mode = Control.FOCUS_NONE
+	_drag_rotate_btn.z_index = 36
+	_drag_rotate_btn.add_theme_font_size_override("font_size", 15)
+	_drag_rotate_btn.pressed.connect(_rotate_active_drag)
+	UiThemeV2.style_action_button(_drag_rotate_btn, UiThemeV2.COL_FORTUNE, UiThemeV2.COL_FORTUNE.lightened(0.08), UiThemeV2.COCOA_DARK)
+	add_child(_drag_rotate_btn)
+
+	# 4b. Lightweight Interactive 4-Step First-Run Tutorial Coachmark
+	_tutorial_overlay = TutorialOverlayV2.new()
+	_tutorial_overlay.z_index = 38
+	_tutorial_overlay.tutorial_finished.connect(_on_tutorial_finished)
+	add_child(_tutorial_overlay)
+
 	# 5. Fullscreen Post-Battle Recap / Fusion Reveal / Relic 3-Choose-1 / Victory / Game Over Modal
 	_recap_modal = BattleRecapModal.new()
 	_recap_modal.z_index = 40
 	_recap_modal.continue_prep_requested.connect(_on_recap_continue_prep)
+	_recap_modal.event_select_requested.connect(_on_recap_open_event_select)
 	_recap_modal.relic_chosen.connect(_on_relic_chosen)
 	_recap_modal.enter_endless_requested.connect(_on_enter_endless_requested)
 	_recap_modal.restart_run_requested.connect(_on_restart_run_requested)
 	_recap_modal.return_lobby_requested.connect(_on_recap_return_lobby)
 	add_child(_recap_modal)
+
+	# 5b. Kitchen Adventure Event Modal (3-Choose-1)
+	_event_modal = EventModalV2.new()
+	_event_modal.z_index = 42
+	_event_modal.option_chosen.connect(_on_event_option_chosen)
+	add_child(_event_modal)
+
+	# 5c. Dish Real-Time Inspector / Status & Relic Encyclopedia Popup
+	_inspector_popup = DishInspectorPopup.new()
+	_inspector_popup.z_index = 46
+	add_child(_inspector_popup)
 
 	# 6. M5 Meta Screens (Main Lobby / Chef Select / Codex / Kitchen Talent Tree)
 	_lobby_view = LobbyViewV2.new()
@@ -196,6 +246,7 @@ func _build_ui() -> void:
 	_lobby_view.talent_tree_requested.connect(func() -> void: _show_screen(AppScreen.TALENT_TREE))
 	_lobby_view.clear_active_run_requested.connect(_on_lobby_clear_active_run)
 	_lobby_view.reset_profile_requested.connect(_on_lobby_reset_profile)
+	_lobby_view.exit_confirmed.connect(func() -> void: get_tree().quit(0))
 	add_child(_lobby_view)
 
 	_chef_select_view = ChefSelectViewV2.new()
@@ -225,6 +276,32 @@ func _build_ui() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_RESIZED:
 		_layout_ui()
+	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		_handle_android_back_request()
+
+
+func _handle_android_back_request() -> void:
+	if _inspector_popup != null and _inspector_popup.visible:
+		_inspector_popup.close_popup()
+		return
+	match _current_screen:
+		AppScreen.LOBBY:
+			if _lobby_view != null and _lobby_view.has_open_modal():
+				_lobby_view.close_modals()
+			elif _lobby_view != null:
+				_lobby_view.open_exit_confirm_modal()
+		AppScreen.CHEF_SELECT, AppScreen.CODEX, AppScreen.TALENT_TREE:
+			if _audio != null:
+				_audio.play_ui_click()
+			_show_screen(AppScreen.LOBBY)
+		AppScreen.GAMEPLAY:
+			if battle_running:
+				return
+			if _recap_modal != null and _recap_modal.visible:
+				return
+			if _event_modal != null and _event_modal.visible:
+				return
+			_on_board_lobby_requested()
 
 
 static func compute_safe_insets(win_size: Vector2i, safe_rect: Rect2i, vp_size: Vector2) -> Dictionary:
@@ -275,9 +352,10 @@ func _layout_ui() -> void:
 	var safe_pos := Vector2(pad_l, pad_t)
 	var safe_w: float = maxf(320.0, w - pad_l - pad_r)
 	var safe_h: float = maxf(560.0, h - pad_t - pad_b)
-	var arena_h: float = roundf(safe_h * ARENA_RATIO)
-	var board_h: float = roundf(safe_h * BOARD_RATIO)
-	var shop_h: float = safe_h - arena_h - board_h
+	# Smart vertical budgeting: cap Arena & Shop so central 6x5 Bento Board scales generously on 16:9 and 20:9 phones!
+	var arena_h: float = clampf(roundf(safe_h * 0.302), 382.0, 412.0)
+	var shop_h: float = clampf(roundf(safe_h * 0.270), 336.0, 368.0)
+	var board_h: float = maxf(340.0, safe_h - arena_h - shop_h)
 
 	if _arena != null:
 		_arena.position = safe_pos
@@ -291,9 +369,21 @@ func _layout_ui() -> void:
 	if _drag_layer != null:
 		_drag_layer.position = Vector2.ZERO
 		_drag_layer.size = Vector2(w, h)
+	if _drag_rotate_btn != null:
+		_drag_rotate_btn.position = Vector2(safe_pos.x + safe_w - 94.0, safe_pos.y + arena_h + 44.0)
+		_drag_rotate_btn.size = Vector2(82.0, 38.0)
+	if _tutorial_overlay != null:
+		_tutorial_overlay.position = safe_pos
+		_tutorial_overlay.size = Vector2(safe_w, safe_h)
 	if _recap_modal != null:
 		_recap_modal.position = safe_pos
 		_recap_modal.size = Vector2(safe_w, safe_h)
+	if _event_modal != null:
+		_event_modal.position = safe_pos
+		_event_modal.size = Vector2(safe_w, safe_h)
+	if _inspector_popup != null:
+		_inspector_popup.position = safe_pos
+		_inspector_popup.size = Vector2(safe_w, safe_h)
 	for meta_view: Control in [_lobby_view, _chef_select_view, _codex_view, _talent_tree_view]:
 		if meta_view != null:
 			meta_view.position = safe_pos
@@ -320,6 +410,12 @@ func _show_screen(screen: int) -> void:
 		_drag_layer.visible = in_game
 	if _recap_modal != null and not in_game:
 		_recap_modal.close_modal()
+	if _event_modal != null and not in_game:
+		_event_modal.close_modal()
+	if _inspector_popup != null and not in_game:
+		_inspector_popup.close_popup()
+	if _tutorial_overlay != null and not in_game:
+		_tutorial_overlay.close_tutorial()
 
 	if _lobby_view != null:
 		_lobby_view.visible = (screen == AppScreen.LOBBY)
@@ -386,9 +482,16 @@ func _on_lobby_continue_run() -> void:
 
 	if run_state.phase == RunStateV2.Phase.RELIC_SELECT and not run_state.pending_relic_choices.is_empty():
 		_recap_modal.open_relic_select(run_state)
+	elif run_state.phase == RunStateV2.Phase.EVENT_SELECT and not run_state.pending_event_id.is_empty():
+		var ev_def: V2Types.KitchenEventDef = catalog.get_event(run_state.pending_event_id)
+		if ev_def != null and _event_modal != null:
+			_event_modal.open_event(run_state, ev_def)
+	elif run_state.phase == RunStateV2.Phase.PLACE_POUCH:
+		_board.set_inspect_message("已恢复断点！请先将已购格子袋拼接到绿色高亮边界")
 	else:
 		var chef: V2Types.ChefDef = run_state.get_chef()
-		_board.set_inspect_message("已恢复断点！主厨【%s】· 第 %d 关（%d/%d 红心 · %d 金）" % [chef.display_name, run_state.stage, run_state.hearts, run_state.max_hearts, run_state.gold])
+		var asc_txt: String = " · %d★进阶" % run_state.ascension_level if run_state.ascension_level > 0 else ""
+		_board.set_inspect_message("已恢复断点！主厨【%s】%s · 第 %d 关（%d/%d 红心 · %d 金）" % [chef.display_name, asc_txt, run_state.stage, run_state.hearts, run_state.max_hearts, run_state.gold])
 
 
 func _on_lobby_clear_active_run() -> void:
@@ -433,9 +536,15 @@ func _start_new_run(chef_id: String, seed_val: int = 0) -> void:
 	_selected_storage_uid = -1
 
 	var bonuses: Dictionary = meta_profile.get_active_bonuses() if meta_profile != null else {}
-	run_state.start_new_run(chef_id, seed_val, bonuses)
+	var asc_lv: int = meta_profile.selected_ascension if meta_profile != null else 0
+	var show_tut: bool = (meta_profile != null and meta_profile.should_show_tutorial() and _capture_dir.is_empty())
+	run_state.start_new_run(chef_id, seed_val, bonuses, asc_lv)
 	if _recap_modal != null:
 		_recap_modal.close_modal()
+	if _event_modal != null:
+		_event_modal.close_modal()
+	if _inspector_popup != null:
+		_inspector_popup.close_popup()
 	_autosave_run()
 	_sync_all_views()
 	_prev_fusion_keys = _collect_fusion_link_keys()
@@ -443,8 +552,11 @@ func _start_new_run(chef_id: String, seed_val: int = 0) -> void:
 		_audio.play_prep_bgm(0.60)
 	var chef: V2Types.ChefDef = run_state.get_chef()
 	var bonus_g: int = int(bonuses.get("bonus_gold", 0))
-	var bonus_tag: String = "（厨房天赋已生效：开局+%d金）" % bonus_g if bonus_g > 0 else ""
-	_board.set_inspect_message("新营业开启！主厨【%s】%s · %s" % [chef.display_name, bonus_tag, UiThemeV2.strip_emojis(chef.passive_desc)])
+	var bonus_tag: String = "（天赋+%d金）" % bonus_g if bonus_g > 0 else ""
+	var asc_tag: String = " · 米其林%d★" % asc_lv if asc_lv > 0 else ""
+	_board.set_inspect_message("新营业开启！主厨【%s】%s%s · %s" % [chef.display_name, asc_tag, bonus_tag, UiThemeV2.strip_emojis(chef.passive_desc)])
+	if show_tut and _tutorial_overlay != null:
+		_tutorial_overlay.start_tutorial()
 
 
 func _collect_fusion_link_keys() -> Dictionary:
@@ -508,8 +620,11 @@ func _sync_all_views() -> void:
 			run_state.get_current_customer(),
 			run_state.stage,
 			run_state.hearts,
-			run_state.max_hearts
+			run_state.max_hearts,
+			run_state.ascension_level
 		)
+		if meta_profile != null:
+			_arena.set_auto_ult_state(meta_profile.auto_ult_enabled)
 	if _board != null:
 		_board.bind_state(run_state)
 		_board.set_battle_mode(battle_running)
@@ -530,6 +645,10 @@ func _input(event: InputEvent) -> void:
 	if _current_screen != AppScreen.GAMEPLAY:
 		return
 	if _recap_modal != null and _recap_modal.visible:
+		return
+	if _event_modal != null and _event_modal.visible:
+		return
+	if _inspector_popup != null and _inspector_popup.visible:
 		return
 	if battle_running:
 		return
@@ -579,14 +698,22 @@ func _begin_drag(mode: String, inst: V2Types.DishInstance, def: V2Types.DishDef,
 		preview_inst = V2Types.DishInstance.new()
 		preview_inst.uid = -999
 		preview_inst.dish_id = def.id
-		preview_inst.star = 1
+		var o_star: int = 1
+		if mode == "offer" and offer_idx >= 0 and offer_idx < run_state.shop_offers.size():
+			o_star = clampi(int(run_state.shop_offers[offer_idx].get("star", 1)), 1, V2Types.MAX_STAR)
+		preview_inst.star = o_star
 		preview_inst.rotation = _drag_rot
 
 	_drag_floating_tile = DishTileV2.new()
 	_drag_floating_tile.set_interactive(false)
 	_drag_floating_tile.setup(preview_inst, def, catalog, _board.cell_px if _board != null else 72.0)
-	_drag_floating_tile.modulate = Color(1.0, 1.0, 1.0, 0.90)
+	_drag_floating_tile.scale = Vector2(1.06, 1.06)
+	_drag_floating_tile.modulate = Color(1.0, 1.0, 1.0, 0.94)
+	_drag_prev_x = global_pos.x
+	_drag_tilt = 0.0
 	_drag_layer.add_child(_drag_floating_tile)
+	if _drag_rotate_btn != null:
+		_drag_rotate_btn.visible = (def.shape_kind != V2Types.ShapeKind.CELL_1X1)
 
 	_update_active_drag(global_pos)
 
@@ -609,6 +736,10 @@ func _rotate_active_drag() -> void:
 
 func _update_active_drag(global_pos: Vector2) -> void:
 	if _drag_floating_tile != null:
+		var dx: float = global_pos.x - _drag_prev_x
+		_drag_prev_x = global_pos.x
+		_drag_tilt = clampf(_drag_tilt * 0.72 + dx * 0.0085, -0.15, 0.15)
+		_drag_floating_tile.rotation = _drag_tilt
 		_drag_floating_tile.position = global_pos - _drag_layer.global_position - _drag_floating_tile.size * 0.5
 
 	var ignore_uid: int = _drag_inst.uid if (_drag_mode == "board" and _drag_inst != null) else -1
@@ -670,6 +801,7 @@ func _finish_active_drag(global_pos: Vector2) -> void:
 			var merge_tgt: V2Types.DishInstance = drop_info.get("merge_target", null) as V2Types.DishInstance
 			var cell: Vector2i = drop_info.get("cell", Vector2i(-1, -1)) as Vector2i
 			var can_place: bool = bool(drop_info.get("can_place", false))
+			var can_swap: bool = bool(drop_info.get("can_swap", false))
 			if merge_tgt != null:
 				if run_state.merge_by_uids(inst.uid, merge_tgt.uid):
 					feedback = "升星成功！【%s】升至 %d 星！" % [def.display_name if def != null else merge_tgt.dish_id, merge_tgt.star]
@@ -685,38 +817,51 @@ func _finish_active_drag(global_pos: Vector2) -> void:
 					if _audio != null:
 						_audio.play_wood_place()
 					_check_new_fusion_links()
+			elif can_swap and cell.x >= 0:
+				var swap_res: Dictionary = run_state.grid.execute_swap_place(inst, cell, rot)
+				if bool(swap_res.get("ok", false)):
+					_board.set_selected_uid(inst.uid)
+					_selected_storage_uid = -1
+					if _audio != null:
+						_audio.play_wood_place()
+					_check_new_fusion_links()
+					feedback = "已互换【%s】位置！" % (def.display_name if def != null else inst.dish_id)
+				else:
+					if _audio != null:
+						_audio.play_error()
 	elif mode == "offer" and offer_idx >= 0:
 		if in_grid:
 			var cell: Vector2i = drop_info.get("cell", Vector2i(-1, -1)) as Vector2i
 			var can_place: bool = bool(drop_info.get("can_place", false))
 			var raw_cell: Vector2i = _board.screen_to_cell(global_pos)
 			var existing_at: V2Types.DishInstance = run_state.grid.get_item_at(raw_cell) if run_state.grid.is_in_bounds(raw_cell) else null
-			var want_merge: bool = (existing_at != null and def != null and existing_at.dish_id == def.id and existing_at.star == 1)
+			var offer_star: int = clampi(int(run_state.shop_offers[offer_idx].get("star", 1)), 1, V2Types.MAX_STAR) if offer_idx < run_state.shop_offers.size() else 1
+			var want_merge: bool = (existing_at != null and def != null and existing_at.dish_id == def.id and existing_at.star == offer_star and existing_at.star < V2Types.MAX_STAR)
 
 			if can_place or want_merge:
-				var bought: Dictionary = run_state.buy_offer(offer_idx)
+				var drop_cell: Vector2i = raw_cell if want_merge else cell
+				var bought: Dictionary = run_state.buy_offer_to_board(offer_idx, drop_cell, rot)
 				if not bought.is_empty():
 					if _audio != null:
 						_audio.play_coin()
 					var b_inst: V2Types.DishInstance = bought.get("instance", null) as V2Types.DishInstance
 					var auto_m: bool = bool(bought.get("auto_merged", false))
 					if auto_m and b_inst != null:
-						feedback = "购买并自动升星！【%s】升至 %d 星！" % [def.display_name, b_inst.star]
+						feedback = "购买并合成！【%s】升至 %d 星！" % [def.display_name, b_inst.star]
+						_board.set_selected_uid(b_inst.uid)
 						if _audio != null:
 							_audio.play_fusion_link()
 						_prev_fusion_keys = _collect_fusion_link_keys()
-					elif want_merge and b_inst != null and existing_at != null and run_state.merge_by_uids(b_inst.uid, existing_at.uid):
-						feedback = "购买并合成！【%s】升至 %d 星！" % [def.display_name, existing_at.star]
-						_board.set_selected_uid(existing_at.uid)
-						if _audio != null:
-							_audio.play_fusion_link()
-						_prev_fusion_keys = _collect_fusion_link_keys()
-					elif can_place and b_inst != null and run_state.grid.place_item(b_inst, cell, rot):
+					elif b_inst != null:
 						feedback = "已购入并摆盘【%s】" % def.display_name
 						_board.set_selected_uid(b_inst.uid)
 						if _audio != null:
 							_audio.play_wood_place()
-						_check_new_fusion_links()
+						var got_fuse: bool = _check_new_fusion_links()
+						if _tutorial_overlay != null:
+							_tutorial_overlay.advance_if_step(0)
+							if got_fuse:
+								_tutorial_overlay.advance_if_step(1)
 				else:
 					if _audio != null:
 						_audio.play_error()
@@ -739,6 +884,8 @@ func _end_drag() -> void:
 	if _drag_floating_tile != null:
 		_drag_floating_tile.queue_free()
 		_drag_floating_tile = null
+	if _drag_rotate_btn != null:
+		_drag_rotate_btn.visible = false
 	if _board != null:
 		_board.clear_drag_preview()
 	if _shop != null:
@@ -827,6 +974,14 @@ func _on_instant_fuse_requested(link_index: int) -> void:
 			_audio.play_error()
 		_board.set_inspect_message("提前催熟需要 %d 金币（打完本关也会免费自动融合！）" % RunStateV2.INSTANT_FUSE_COST)
 		return
+	var links_before: Array[V2Types.FusionLink] = run_state.grid.detect_fusion_links()
+	var pos_a: Vector2 = Vector2.ZERO
+	var pos_b: Vector2 = Vector2.ZERO
+	var has_vfx_pos: bool = false
+	if link_index >= 0 and link_index < links_before.size():
+		pos_a = _board.get_tile_local_center(links_before[link_index].uid_a)
+		pos_b = _board.get_tile_local_center(links_before[link_index].uid_b)
+		has_vfx_pos = true
 	var fused: V2Types.DishInstance = run_state.instant_fuse_link(link_index)
 	if fused != null:
 		if _audio != null:
@@ -836,7 +991,82 @@ func _on_instant_fuse_requested(link_index: int) -> void:
 		_autosave_run()
 		_sync_all_views()
 		_board.set_selected_uid(fused.uid)
+		if has_vfx_pos:
+			var pos_c: Vector2 = _board.get_tile_local_center(fused.uid)
+			_board.play_fusion_vfx(pos_a, pos_b, pos_c)
 		_board.set_inspect_message("催熟成功！传说料理【%s(%d星)】立刻上场！" % [fdef.display_name if fdef != null else fused.dish_id, fused.star])
+
+
+func _on_dish_inspect_requested(uid: int) -> void:
+	if _inspector_popup == null or run_state == null:
+		return
+	var inst: V2Types.DishInstance = run_state.grid.get_item_by_uid(uid)
+	if inst == null:
+		return
+	var def: V2Types.DishDef = catalog.get_dish(inst.dish_id)
+	if def != null:
+		if _audio != null:
+			_audio.play_ui_click()
+		_inspector_popup.open_dish(inst, def, run_state, catalog, meta_profile)
+
+
+func _on_relic_clicked(relic_id: String) -> void:
+	if _inspector_popup == null or catalog == null:
+		return
+	var rdef: V2Types.RelicDef = catalog.get_relic(relic_id)
+	if rdef != null:
+		if _audio != null:
+			_audio.play_ui_click()
+		_inspector_popup.open_relic(rdef)
+
+
+func _on_board_guide_requested() -> void:
+	if _inspector_popup == null:
+		return
+	if _audio != null:
+		_audio.play_ui_click()
+	_inspector_popup.open_board_guide()
+
+
+func _on_status_clicked(status_key: String) -> void:
+	if _inspector_popup == null:
+		return
+	if _audio != null:
+		_audio.play_ui_click()
+	_inspector_popup.open_status(status_key)
+
+
+func _on_tutorial_finished() -> void:
+	if _audio != null:
+		_audio.play_ui_click()
+	if meta_profile != null:
+		meta_profile.mark_tutorial_completed(true)
+
+
+func _on_ultimate_requested() -> void:
+	if not battle_running or active_sim == null or active_sim.finished:
+		return
+	var evs: Array[V2Types.BattleEvent] = active_sim.try_trigger_ultimate()
+	if not evs.is_empty():
+		var pos_map: Dictionary = _board.get_tile_launch_positions()
+		_arena.sync_from_sim(active_sim)
+		_arena.handle_battle_events(evs, pos_map)
+		_board.sync_battle_cooldowns(active_sim)
+		if active_sim.finished:
+			_pending_battle_result = active_sim.build_result()
+			battle_running = false
+			_post_battle_delay = 0.72
+
+
+func _on_auto_ult_toggled(enabled: bool) -> void:
+	if _audio != null:
+		_audio.play_ui_click()
+	if meta_profile != null:
+		meta_profile.set_auto_ult_enabled(enabled, true)
+	if active_sim != null:
+		active_sim.set_auto_ult_enabled(enabled)
+	if _board != null:
+		_board.set_inspect_message("主厨必杀已切换为【自动释放】（能量满立刻施放）" if enabled else "主厨必杀已切换为【手动释放】（满能点击左侧按钮释放）")
 
 
 func _on_pouch_place_requested(pos: Vector2i, rotation: int) -> void:
@@ -867,22 +1097,14 @@ func _on_pouch_auto_place_requested() -> void:
 		_pouch_rot = 0
 		if _audio != null:
 			_audio.play_pouch_expand()
+		if _tutorial_overlay != null:
+			_tutorial_overlay.advance_if_step(3)
 		_autosave_run()
 		_sync_all_views()
 		_board.set_inspect_message("自动拼袋完成！当前便当盘 %d/30 格" % run_state.grid.get_unlocked_count())
 	else:
 		if _audio != null:
 			_audio.play_error()
-
-
-func _on_chef_switch_requested() -> void:
-	if battle_running:
-		return
-	if _audio != null:
-		_audio.play_ui_click()
-	var idx: int = CHEF_CYCLE.find(run_state.chef_id)
-	var next_cid: String = CHEF_CYCLE[(idx + 1) % CHEF_CYCLE.size()]
-	_start_new_run(next_cid, 0)
 
 
 func _on_shop_lock_toggled(offer_index: int) -> void:
@@ -1017,9 +1239,12 @@ func _on_battle_start_requested() -> void:
 	_end_drag()
 	_selected_storage_uid = -1
 	_battle_stage_snapshot = run_state.stage
-	active_sim = run_state.begin_battle()
+	var auto_ult_pref: bool = meta_profile.auto_ult_enabled if meta_profile != null else false
+	active_sim = run_state.begin_battle(auto_ult_pref)
 	if active_sim == null:
 		return
+	if _tutorial_overlay != null:
+		_tutorial_overlay.advance_if_step(2)
 	battle_running = true
 	sim_accum = 0.0
 	_post_battle_delay = -1.0
@@ -1035,6 +1260,10 @@ func _on_battle_start_requested() -> void:
 
 
 func _process(delta: float) -> void:
+	if _drag_floating_tile != null and absf(_drag_tilt) > 0.001:
+		_drag_tilt = lerpf(_drag_tilt, 0.0, minf(1.0, delta * 12.0))
+		_drag_floating_tile.rotation = _drag_tilt
+
 	if battle_running and active_sim != null and not active_sim.finished:
 		var mult: float = _arena.get_speed_multiplier() if _arena != null else 1.0
 		sim_accum += delta * mult
@@ -1073,7 +1302,9 @@ func _process(delta: float) -> void:
 			_commit_and_open_recap()
 
 	if not _capture_dir.is_empty():
-		if _capture_mode == "demo_video":
+		if _capture_mode == "v110":
+			_step_v110_auto_capture(delta)
+		elif _capture_mode == "demo_video":
 			_step_demo_video(delta)
 		elif _capture_mode == "android_qa":
 			_step_android_qa_capture(delta)
@@ -1121,6 +1352,41 @@ func _on_recap_continue_prep() -> void:
 	_autosave_run()
 	_sync_all_views()
 	_board.set_inspect_message("第 %d 关备战开始！善用锁定、半价特惠与格子袋扩张阵型" % run_state.stage)
+
+
+func _on_recap_open_event_select() -> void:
+	if _audio != null:
+		_audio.play_ui_click()
+	if run_state == null or run_state.phase != RunStateV2.Phase.EVENT_SELECT:
+		_sync_all_views()
+		return
+	var ev_def: V2Types.KitchenEventDef = catalog.get_event(run_state.pending_event_id)
+	if ev_def != null and _event_modal != null:
+		_event_modal.open_event(run_state, ev_def)
+	else:
+		run_state.phase = RunStateV2.Phase.PREP
+		run_state.roll_shop(false)
+		_autosave_run()
+		_sync_all_views()
+
+
+func _on_event_option_chosen(option_index: int) -> void:
+	var res: Dictionary = run_state.resolve_event_choice(option_index)
+	if not bool(res.get("ok", false)):
+		if _audio != null:
+			_audio.play_error()
+		return
+	if _audio != null:
+		_audio.play_fusion_link()
+	if _event_modal != null:
+		_event_modal.close_modal()
+	_autosave_run()
+	_sync_all_views()
+	var msg: String = str(res.get("summary", ""))
+	if run_state.phase == RunStateV2.Phase.RELIC_SELECT and not run_state.pending_relic_choices.is_empty():
+		_recap_modal.open_relic_select(run_state)
+	elif not msg.is_empty():
+		_board.set_inspect_message(msg)
 
 
 func _on_relic_chosen(relic_id: String) -> void:
@@ -1522,6 +1788,83 @@ func _step_demo_video(delta: float) -> void:
 	elif _capture_step == 3 and _capture_timer >= 3.2:
 		get_tree().quit(0)
 	elif _capture_step == 2 and _capture_timer >= 22.0:
+		get_tree().quit(0)
+
+
+func _setup_v110_capture_showcase() -> void:
+	meta_profile.reset_all_progress(false)
+	meta_profile.chef_stars = 12
+	meta_profile.total_stars_earned = 35
+	meta_profile.selected_chef_id = "bobo"
+	meta_profile.highest_ascension_unlocked = 3
+	meta_profile.selected_ascension = 2
+	meta_profile.tutorial_completed = true
+	meta_profile.last_seen_version = MetaProfile.CURRENT_APP_VERSION
+	meta_profile.best_stage = 10
+	meta_profile.best_combo = 38
+	meta_profile.total_runs = 8
+	meta_profile.total_victories = 3
+	meta_profile.chef_clears = {"bobo": 2, "lulu": 1, "afu": 0}
+	meta_profile.chef_max_ascension = {"bobo": 2, "lulu": 1, "afu": -1}
+	for did: String in catalog.get_all_dish_ids():
+		meta_profile.unlock_dish(did)
+	for rec: V2Types.FusionRecipe in catalog.get_all_recipes():
+		meta_profile.unlock_fusion(rec.result_dish_id)
+	_show_screen(AppScreen.LOBBY)
+	_capture_step = 0
+	_capture_timer = 0.0
+
+
+func _step_v110_auto_capture(delta: float) -> void:
+	_capture_timer += delta
+	if _capture_step == 0 and _capture_timer >= 0.40:
+		_save_viewport_png("v110_01_lobby_ascension.png")
+		_lobby_view.open_update_notes_modal()
+		_capture_step = 1
+		_capture_timer = 0.0
+	elif _capture_step == 1 and _capture_timer >= 0.35:
+		_save_viewport_png("v110_02_update_notes.png")
+		_lobby_view.close_modals()
+		_show_screen(AppScreen.GAMEPLAY)
+		run_state.start_new_run("bobo", 2026, meta_profile.get_active_bonuses(), 2)
+		run_state.stage = 3
+		run_state.gold = 24
+		run_state.relics = ["turbo_oven", "crit_feast"]
+		var m_inst: V2Types.DishInstance = run_state.create_dish_instance("butter_splitter", 1)
+		run_state.grid.place_item(m_inst, Vector2i(1, 1), 0)
+		var leg_2x1: V2Types.DishInstance = run_state.create_dish_instance("caramel_mille_feuille", 2)
+		run_state.grid.place_item(leg_2x1, Vector2i(1, 3), 0)
+		if run_state.shop_offers.size() > 2:
+			run_state.shop_offers[2]["star"] = 2
+			run_state.shop_offers[2]["cost"] = int(run_state.shop_offers[2].get("base_cost", 4)) * 2
+		_sync_all_views()
+		var items_v: Array[V2Types.DishInstance] = run_state.grid.get_all_board_items()
+		if not items_v.is_empty():
+			_board.set_selected_uid(items_v[0].uid)
+			_on_dish_inspect_requested(items_v[0].uid)
+		_capture_step = 2
+		_capture_timer = 0.0
+	elif _capture_step == 2 and _capture_timer >= 0.40:
+		_save_viewport_png("v110_03_dish_inspector.png")
+		_inspector_popup.close_popup()
+		run_state.phase = RunStateV2.Phase.EVENT_SELECT
+		run_state.pending_event_id = "stove_upgrade"
+		_event_modal.open_event(run_state, catalog.get_event("stove_upgrade"))
+		_capture_step = 3
+		_capture_timer = 0.0
+	elif _capture_step == 3 and _capture_timer >= 0.40:
+		_save_viewport_png("v110_04_kitchen_event.png")
+		_event_modal.close_modal()
+		run_state.phase = RunStateV2.Phase.PREP
+		_on_battle_start_requested()
+		if active_sim != null:
+			active_sim.ult_charge = 100.0
+			_arena.sync_from_sim(active_sim)
+		_capture_step = 4
+		_capture_timer = 0.0
+	elif _capture_step == 4 and _capture_timer >= 0.45:
+		_save_viewport_png("v110_05_battle_ult_ready.png")
+		_capture_step = 5
 		get_tree().quit(0)
 
 

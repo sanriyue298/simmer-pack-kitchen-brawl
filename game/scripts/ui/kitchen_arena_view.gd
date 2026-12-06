@@ -4,6 +4,9 @@ extends Control
 signal speed_changed(multiplier: float)
 signal bgm_toggle_requested()
 signal sfx_toggle_requested()
+signal ultimate_requested()
+signal auto_ult_toggled(enabled: bool)
+signal status_clicked(status_key: String)
 
 const SPEED_OPTIONS: Array[float] = [1.0, 2.0]
 const STATUS_KEYS: Array[String] = ["heat", "sweet", "spice", "luck", "chill", "gold"]
@@ -13,6 +16,7 @@ var audio: AudioManagerV2 = null
 var chef_def: V2Types.ChefDef = null
 var customer_def: V2Types.CustomerDef = null
 var stage_num: int = 1
+var ascension_level: int = 0
 var hearts_left: int = V2Types.MAX_HEARTS
 var max_hearts: int = V2Types.MAX_HEARTS
 var battle_active: bool = false
@@ -21,6 +25,13 @@ var speed_multiplier: float = 1.0
 var _bgm_muted: bool = false
 var _sfx_muted: bool = false
 var _customer_warn_played: bool = false
+
+# Chef active ultimate HUD state
+var _ult_ratio: float = 0.0
+var _ult_ready: bool = false
+var _ult_used: bool = false
+var _auto_ult_enabled: bool = false
+var _status_rects: Dictionary = {} # key -> Rect2
 
 # Live mirrored battle stats (smoothly interpolated for juicy bar response)
 var _elapsed: float = 0.0
@@ -40,6 +51,8 @@ var _stamina_flash: float = 0.0
 var _customer_target: float = 280.0
 var _customer_hunger: float = 0.0
 var _disp_hunger: float = 0.0
+var _ghost_hunger: float = 0.0
+var _ghost_chef_hp: float = 120.0
 var _customer_shield: float = 0.0
 var _prev_customer_shield: float = 0.0
 var _cust_shield_break_flash: float = 0.0
@@ -99,6 +112,8 @@ var _cust_shader_mat: ShaderMaterial = null
 var _bgm_btn: Button = null
 var _sfx_btn: Button = null
 var _speed_btn: Button = null
+var _ult_btn: Button = null
+var _auto_ult_btn: Button = null
 var _vfx_layer: Control = null
 
 
@@ -157,6 +172,24 @@ void fragment() {
 	add_child(_speed_btn)
 	_refresh_speed_button()
 
+	# Chef Active Ultimate Button + Auto/Manual Toggle Chip
+	_ult_btn = Button.new()
+	_ult_btn.z_index = 12
+	_ult_btn.focus_mode = Control.FOCUS_NONE
+	_ult_btn.clip_text = true
+	_ult_btn.add_theme_font_size_override("font_size", 12)
+	_ult_btn.pressed.connect(_on_ult_btn_pressed)
+	add_child(_ult_btn)
+
+	_auto_ult_btn = Button.new()
+	_auto_ult_btn.z_index = 12
+	_auto_ult_btn.focus_mode = Control.FOCUS_NONE
+	_auto_ult_btn.clip_text = true
+	_auto_ult_btn.add_theme_font_size_override("font_size", 11)
+	_auto_ult_btn.pressed.connect(_on_auto_ult_btn_pressed)
+	add_child(_auto_ult_btn)
+	_refresh_ult_buttons()
+
 	# Unclipped Top VFX Layer for cross-screen food projectiles, trails, impacts & damage numbers
 	_vfx_layer = Control.new()
 	_vfx_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -187,6 +220,12 @@ func _layout_children() -> void:
 	if _speed_btn != null:
 		_speed_btn.position = Vector2(w - 96.0, 10.0)
 		_speed_btn.size = Vector2(84.0, 40.0)
+	if _ult_btn != null:
+		_ult_btn.position = Vector2(12.0, h * 0.305)
+		_ult_btn.size = Vector2(114.0, 36.0)
+	if _auto_ult_btn != null:
+		_auto_ult_btn.position = Vector2(12.0, h * 0.305 + 42.0)
+		_auto_ult_btn.size = Vector2(114.0, 26.0)
 	if _vfx_layer != null:
 		_vfx_layer.position = Vector2.ZERO
 		_vfx_layer.size = Vector2(w, h)
@@ -209,21 +248,32 @@ func set_audio_states(bgm_muted: bool, sfx_muted: bool) -> void:
 	_refresh_audio_buttons()
 
 
+func set_auto_ult_state(enabled: bool) -> void:
+	_auto_ult_enabled = enabled
+	_refresh_ult_buttons()
+
+
 func setup_preview(
 	p_catalog: ItemCatalog,
 	p_chef: V2Types.ChefDef,
 	p_customer: V2Types.CustomerDef,
 	p_stage: int,
 	p_hearts: int,
-	p_max_hearts: int = V2Types.MAX_HEARTS
+	p_max_hearts: int = V2Types.MAX_HEARTS,
+	p_ascension: int = 0
 ) -> void:
 	catalog = p_catalog
 	chef_def = p_chef
 	customer_def = p_customer
 	stage_num = maxi(1, p_stage)
+	ascension_level = clampi(p_ascension, 0, V2Types.MAX_ASCENSION)
 	hearts_left = clampi(p_hearts, 0, p_max_hearts)
 	max_hearts = maxi(1, p_max_hearts)
 	battle_active = false
+	_ult_ratio = 0.0
+	_ult_ready = false
+	_ult_used = false
+	_refresh_ult_buttons()
 
 	_elapsed = 0.0
 	_frenzy_active = false
@@ -231,6 +281,7 @@ func setup_preview(
 	_chef_max_hp = 95.0 + float(stage_num - 1) * 12.0
 	_chef_hp = _chef_max_hp
 	_disp_chef_hp = _chef_max_hp
+	_ghost_chef_hp = _chef_max_hp
 	_chef_shield = 0.0
 	_max_stamina = 6.0
 	_stamina = 4.5
@@ -240,6 +291,7 @@ func setup_preview(
 	_customer_target = customer_def.target_hunger if customer_def != null else 280.0
 	_customer_hunger = 0.0
 	_disp_hunger = 0.0
+	_ghost_hunger = 0.0
 	_customer_shield = 0.0
 	_prev_customer_shield = 0.0
 	_cust_shield_break_flash = 0.0
@@ -340,6 +392,10 @@ func sync_from_sim(sim: BattleSim) -> void:
 	_update_status_value("luck", sim.luck_stacks)
 	_update_status_value("chill", sim.chill_stacks)
 	_update_status_value("gold", sim.gold_earned)
+	_ult_ratio = sim.get_ult_ratio()
+	_ult_ready = sim.is_ult_ready()
+	_ult_used = sim.ult_used
+	_refresh_ult_buttons()
 	queue_redraw()
 
 
@@ -377,6 +433,35 @@ func handle_battle_events(events: Array[V2Types.BattleEvent], tile_pos_by_uid: D
 				_chef_lunge = 1.0
 				_spawn_food_projectile(chef_pos + Vector2(40.0, -18.0), cust_pos, ev.dish_id, ev.damage, true, true, ev.note)
 				_ticker_text = "%s 造成 %d 美味冲击!" % [ev.note, int(roundf(ev.damage))]
+			"chef_ultimate":
+				_chef_lunge = 1.0
+				_add_shake(10.0)
+				_banner_text = ev.note
+				_banner_col = UiThemeV2.COL_CRIT_GOLD
+				_banner_timer = 1.85
+				_spawn_ring(chef_pos, UiThemeV2.COL_CRIT_GOLD, 24.0, 110.0, 0.38)
+				_spawn_burst(chef_pos, UiThemeV2.COL_CRIT_GOLD, 22, 230.0)
+				if ev.shield > 0.5:
+					_chef_shield_pulse = 1.0
+					_spawn_floater(chef_pos + Vector2(0.0, -52.0), "+%d 圣盾" % int(roundf(ev.shield)), UiThemeV2.COL_SHIELD, 22, true)
+				if ev.gold > 0:
+					_spawn_floater(chef_pos + Vector2(24.0, -68.0), "+%d 金币雨" % ev.gold, UiThemeV2.COL_STATUS_GOLD, 22, true)
+					if audio != null:
+						audio.play_coin()
+				_ticker_text = ev.note
+				if audio != null:
+					audio.play_fusion_legend()
+			"boss_skill":
+				_cust_lunge = 1.0
+				_add_shake(8.5)
+				_banner_text = ev.note
+				_banner_col = UiThemeV2.COL_STATUS_CHILL
+				_banner_timer = 1.75
+				_spawn_ring(cust_pos, UiThemeV2.COL_STATUS_CHILL, 20.0, 105.0, 0.36)
+				_spawn_burst(cust_pos, UiThemeV2.COL_STATUS_CHILL, 16, 195.0)
+				_ticker_text = ev.note
+				if audio != null:
+					audio.play_customer_warn()
 			"spice_tick":
 				_apply_customer_hit(ev.damage, false, true, "辛香灼烧")
 				_ticker_text = "辛香灼烧触发! 食客饱食度 +%d" % int(roundf(ev.damage))
@@ -449,6 +534,60 @@ func _on_sfx_btn_pressed() -> void:
 	sfx_toggle_requested.emit()
 
 
+func _on_ult_btn_pressed() -> void:
+	if battle_active and _ult_ready and not _ult_used:
+		ultimate_requested.emit()
+	elif chef_def != null:
+		_ticker_text = "【主厨必杀·%s】%s" % [chef_def.ult_name, chef_def.ult_desc]
+		queue_redraw()
+
+
+func _on_auto_ult_btn_pressed() -> void:
+	_auto_ult_enabled = not _auto_ult_enabled
+	_refresh_ult_buttons()
+	auto_ult_toggled.emit(_auto_ult_enabled)
+
+
+func _refresh_ult_buttons() -> void:
+	if _ult_btn != null:
+		var u_name: String = chef_def.ult_name if (chef_def != null and not chef_def.ult_name.is_empty()) else "主厨必杀"
+		if not battle_active:
+			_ult_btn.text = "必杀·%s" % u_name
+			_ult_btn.disabled = false
+			UiThemeV2.style_action_button(_ult_btn, UiThemeV2.CREAM_CARD, UiThemeV2.CREAM_BG, UiThemeV2.COCOA_DARK)
+		elif _ult_used:
+			_ult_btn.text = "必杀已释放"
+			_ult_btn.disabled = true
+			UiThemeV2.style_action_button(_ult_btn, Color(0.84, 0.78, 0.72, 0.90), Color(0.84, 0.78, 0.72, 0.90), UiThemeV2.COCOA_SOFT)
+		elif _ult_ready:
+			_ult_btn.text = "点放·%s!" % u_name
+			_ult_btn.disabled = false
+			UiThemeV2.style_action_button(_ult_btn, UiThemeV2.RARITY_LEGEND_BORDER, UiThemeV2.RARITY_LEGEND_GLOW, UiThemeV2.COCOA_DARK)
+		else:
+			_ult_btn.text = "充能 %d%%" % int(roundf(_ult_ratio * 100.0))
+			_ult_btn.disabled = true
+			UiThemeV2.style_action_button(_ult_btn, Color(0.92, 0.86, 0.78, 0.95), Color(0.92, 0.86, 0.78, 0.95), UiThemeV2.COCOA_MID)
+	if _auto_ult_btn != null:
+		_auto_ult_btn.text = "自动释放" if _auto_ult_enabled else "手动释放"
+		if _auto_ult_enabled:
+			UiThemeV2.style_action_button(_auto_ult_btn, UiThemeV2.COL_SUCCESS, UiThemeV2.COL_SUCCESS.lightened(0.08), UiThemeV2.CREAM_BG)
+		else:
+			UiThemeV2.style_action_button(_auto_ult_btn, UiThemeV2.CREAM_CARD, UiThemeV2.CREAM_BG, UiThemeV2.COCOA_DARK)
+
+
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mb: InputEventMouseButton = event as InputEventMouseButton
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			for k_v: Variant in _status_rects.keys():
+				var k: String = str(k_v)
+				var r: Rect2 = _status_rects[k] as Rect2
+				if r.has_point(mb.position):
+					status_clicked.emit(k)
+					accept_event()
+					return
+
+
 func _refresh_audio_buttons() -> void:
 	if _bgm_btn != null:
 		_bgm_btn.text = ""
@@ -519,10 +658,19 @@ func _process(delta: float) -> void:
 	var vis_dt: float = delta * (1.35 if speed_multiplier >= 1.5 else 1.0)
 	_anim_time += delta
 
-	# Smoothly catch up displayed bars
-	var bar_lerp: float = minf(1.0, delta * 9.0)
+	# Smoothly catch up displayed bars + slower trailing ghost bars for tactile impact feel
+	var bar_lerp: float = minf(1.0, delta * 10.0)
+	var ghost_lerp: float = minf(1.0, delta * 3.0)
 	_disp_chef_hp = lerpf(_disp_chef_hp, _chef_hp, bar_lerp)
+	if _ghost_chef_hp < _chef_hp:
+		_ghost_chef_hp = _chef_hp
+	else:
+		_ghost_chef_hp = lerpf(_ghost_chef_hp, _chef_hp, ghost_lerp)
 	_disp_hunger = lerpf(_disp_hunger, _customer_hunger, bar_lerp)
+	if _ghost_hunger < _customer_hunger:
+		_ghost_hunger = lerpf(_ghost_hunger, _customer_hunger, minf(1.0, delta * 18.0))
+	else:
+		_ghost_hunger = _customer_hunger
 	_disp_stamina = lerpf(_disp_stamina, _stamina, minf(1.0, delta * 12.0))
 
 	# Decay animations
@@ -855,7 +1003,7 @@ static func _eval_bezier(a: Vector2, b: Vector2, c: Vector2, t: float) -> Vector
 
 
 func _get_chef_anchor_local() -> Vector2:
-	return Vector2(size.x * 0.215, size.y * 0.395)
+	return Vector2(size.x * 0.268, size.y * 0.395)
 
 
 func _get_customer_anchor_local() -> Vector2:
@@ -865,7 +1013,7 @@ func _get_customer_anchor_local() -> Vector2:
 func _build_prep_ticker() -> String:
 	if customer_def == null:
 		return "备战就绪 · 点击下方「开餐！」开始实时厨房对战"
-	var boss_tag: String = "【BOSS】" if customer_def.is_boss else ""
+	var boss_tag: String = "首领 · " if customer_def.is_boss else ""
 	return "%s%s：%s" % [boss_tag, customer_def.display_name, UiThemeV2.strip_emojis(customer_def.boss_skill_desc)]
 
 
@@ -910,17 +1058,18 @@ func _draw_bakery_stage_background(w: float, h: float) -> void:
 	var glow_col: Color = Color(1.0, 0.42, 0.25, 0.14 + 0.06 * sin(_anim_time * 7.0)) if _frenzy_active else Color(1.0, 0.91, 0.72, 0.22)
 	draw_circle(Vector2(w * 0.5, h * 0.28), w * 0.42, glow_col)
 
-	# Cozy wooden bakery counter ledge behind fighters
+	# Cozy wooden bakery counter ledge behind fighters (soft elevation shadow, lighter inner border)
 	var counter_y: float = h * 0.525
 	var counter_h: float = h * 0.245
 	var counter_rect := Rect2(Vector2(10.0, counter_y), Vector2(w - 20.0, counter_h))
-	UiThemeV2.draw_rounded_box(self, counter_rect, Color(0.957, 0.863, 0.729, 0.92), UiThemeV2.WOOD_DARK, 18.0, 2.5)
+	UiThemeV2.draw_rounded_box(self, Rect2(counter_rect.position + Vector2(0.0, 3.0), counter_rect.size), Color(0.28, 0.16, 0.09, 0.14), Color(0, 0, 0, 0), 18.0, 0.0)
+	UiThemeV2.draw_rounded_box(self, counter_rect, Color(0.968, 0.892, 0.778, 0.94), Color(0.68, 0.50, 0.34, 0.72), 18.0, 1.8)
 	# Counter wooden tabletop highlight edge
-	var top_lip := Rect2(Vector2(14.0, counter_y + 2.0), Vector2(w - 28.0, 10.0))
-	UiThemeV2.draw_rounded_box(self, top_lip, Color(1.0, 0.945, 0.855, 0.85), Color(0, 0, 0, 0), 6.0, 0.0)
+	var top_lip := Rect2(Vector2(16.0, counter_y + 2.5), Vector2(w - 32.0, 8.0))
+	UiThemeV2.draw_rounded_box(self, top_lip, Color(1.0, 0.960, 0.890, 0.82), Color(0, 0, 0, 0), 5.0, 0.0)
 
 	# Subtle divider border at bottom of arena
-	draw_line(Vector2(0.0, h - 2.0), Vector2(w, h - 2.0), UiThemeV2.WOOD_DARK, 3.0)
+	draw_line(Vector2(0.0, h - 1.5), Vector2(w, h - 1.5), Color(0.68, 0.50, 0.34, 0.55), 2.0)
 
 
 func _draw_top_hud_bar(w: float) -> void:
@@ -934,15 +1083,17 @@ func _draw_top_hud_bar(w: float) -> void:
 	UiThemeV2.draw_rounded_box(self, st_rect, st_bg, st_border, 14.0, 2.2)
 
 	var cust_name: String = customer_def.display_name if customer_def != null else "神秘食客"
-	var stage_label: String = "第%d关·%s" % [stage_num, cust_name]
-	var text_w: float = st_rect.size.x - (56.0 if is_boss else 16.0)
+	var asc_prefix: String = "%d★" % ascension_level if ascension_level > 0 else ""
+	var stage_label: String = "%s第%d关·%s" % [asc_prefix, stage_num, cust_name]
+	var text_w: float = st_rect.size.x - (58.0 if is_boss else 16.0)
+	var st_font_sz: int = 13 if (is_boss and ascension_level > 0) else 15
 	draw_string(
 		f_bold,
-		Vector2(st_rect.position.x + 10.0, st_rect.position.y + 26.0),
+		Vector2(st_rect.position.x + 10.0, st_rect.position.y + 25.5),
 		stage_label,
 		HORIZONTAL_ALIGNMENT_LEFT,
 		text_w,
-		15,
+		st_font_sz,
 		UiThemeV2.COCOA_DARK
 	)
 	if is_boss:
@@ -950,9 +1101,9 @@ func _draw_top_hud_bar(w: float) -> void:
 		UiThemeV2.draw_rounded_box(self, b_pill, UiThemeV2.COL_CRIT_RED, UiThemeV2.COCOA_DARK, 8.0, 1.5)
 		draw_string(f_bold, Vector2(b_pill.position.x, b_pill.position.y + 16.5), "BOSS", HORIZONTAL_ALIGNMENT_CENTER, b_pill.size.x, 11, UiThemeV2.CREAM_BG)
 
-	# 5 Hearts Reputation Pill (center-left)
+	# 5 Hearts Reputation Pill (soft layered surface, reduced border clutter)
 	var hr_rect := Rect2(Vector2(228.0, 10.0), Vector2(138.0, 40.0))
-	UiThemeV2.draw_rounded_box(self, hr_rect, Color(1.0, 0.973, 0.925, 0.96), UiThemeV2.COCOA_DARK, 14.0, 2.2)
+	UiThemeV2.draw_soft_pill(self, hr_rect, Color(1.0, 0.976, 0.935, 0.96), Color(0.66, 0.50, 0.36, 0.55), 14.0, true)
 	var heart_step: float = 24.5
 	var start_hx: float = hr_rect.position.x + 20.0
 	var hy: float = hr_rect.position.y + 21.0
@@ -964,9 +1115,12 @@ func _draw_top_hud_bar(w: float) -> void:
 	# Battle Timer / Frenzy Pill (center)
 	var tm_w: float = maxf(68.0, w - 632.0)
 	var tm_rect := Rect2(Vector2(372.0, 10.0), Vector2(tm_w, 40.0))
-	var tm_bg: Color = Color(0.95, 0.28, 0.20, 0.95) if _frenzy_active else Color(1.0, 0.973, 0.925, 0.96)
+	var tm_bg: Color = Color(0.95, 0.28, 0.20, 0.95) if _frenzy_active else Color(1.0, 0.976, 0.935, 0.96)
 	var tm_txt_col: Color = UiThemeV2.CREAM_BG if _frenzy_active else UiThemeV2.COCOA_DARK
-	UiThemeV2.draw_rounded_box(self, tm_rect, tm_bg, UiThemeV2.COCOA_DARK, 14.0, 2.2)
+	if _frenzy_active:
+		UiThemeV2.draw_rounded_box(self, tm_rect, tm_bg, UiThemeV2.COCOA_DARK, 14.0, 2.0)
+	else:
+		UiThemeV2.draw_soft_pill(self, tm_rect, tm_bg, Color(0.66, 0.50, 0.36, 0.55), 14.0, true)
 	var tm_str: String = ("狂热×%.1f" % _frenzy_mult) if _frenzy_active else ("%04.1fs" % _elapsed)
 	draw_string(
 		f_bold,
@@ -1061,23 +1215,14 @@ func _draw_chef_side(w: float, h: float) -> void:
 	UiThemeV2.draw_rounded_box(self, name_rect, Color(0.294, 0.180, 0.125, 0.88), chef_col, 10.0, 1.8)
 	draw_string(f_bold, Vector2(name_rect.position.x, name_rect.position.y + 17.5), chef_name, HORIZONTAL_ALIGNMENT_CENTER, name_rect.size.x, 14, UiThemeV2.CREAM_BG)
 
-	# Chef Reputation HP Bar + Shield Overlay
+	# Chef Reputation HP Bar (glossy jelly gauge + trailing white damage ghost bar!)
 	var bar_x: float = 24.0
 	var bar_w: float = w * 0.39
 	var hp_rect := Rect2(Vector2(bar_x, h * 0.605), Vector2(bar_w, 28.0))
-	UiThemeV2.draw_rounded_box(self, hp_rect, Color(0.26, 0.16, 0.12, 0.85), UiThemeV2.COCOA_DARK, 11.0, 2.2)
-
-	var disp_ratio: float = clampf(_disp_chef_hp / maxf(1.0, _chef_max_hp), 0.0, 1.0)
-	var true_ratio: float = clampf(_chef_hp / maxf(1.0, _chef_max_hp), 0.0, 1.0)
 	var inner_w: float = hp_rect.size.x - 6.0
-	if disp_ratio > 0.005:
-		var lag_r := Rect2(hp_rect.position + Vector2(3.0, 3.0), Vector2(inner_w * disp_ratio, hp_rect.size.y - 6.0))
-		UiThemeV2.draw_rounded_box(self, lag_r, Color(1.0, 0.88, 0.78, 0.85), Color(0, 0, 0, 0), 8.0, 0.0)
-	if true_ratio > 0.005:
-		var fill_r := Rect2(hp_rect.position + Vector2(3.0, 3.0), Vector2(inner_w * true_ratio, hp_rect.size.y - 6.0))
-		UiThemeV2.draw_rounded_box(self, fill_r, UiThemeV2.COL_HP_BAR, Color(0, 0, 0, 0), 8.0, 0.0)
-		var hi_r := Rect2(fill_r.position + Vector2(4.0, 2.0), Vector2(maxf(0.0, fill_r.size.x - 8.0), 6.0))
-		draw_rect(hi_r, Color(1.0, 0.78, 0.74, 0.45), true)
+	var hp_ratio: float = clampf(_disp_chef_hp / maxf(1.0, _chef_max_hp), 0.0, 1.0)
+	var hp_ghost: float = clampf(_ghost_chef_hp / maxf(1.0, _chef_max_hp), 0.0, 1.0)
+	UiThemeV2.draw_glossy_bar(self, hp_rect, hp_ratio, hp_ghost, UiThemeV2.COL_HP_BAR, Color(1.0, 0.82, 0.78, 1.0), Color(0.28, 0.16, 0.14, 0.88), UiThemeV2.COCOA_DARK, 11.0, 2.0)
 
 	# Shield overlay stripe & numeric badge
 	if _chef_shield > 0.5:
@@ -1095,18 +1240,17 @@ func _draw_chef_side(w: float, h: float) -> void:
 		UiThemeV2.CREAM_BG, UiThemeV2.COCOA_DARK, 3
 	)
 
-	# Stamina / Fire Heat Energy Bar
+	# Stamina / Fire Heat Energy Bar (glossy caramel gauge)
 	var st_rect := Rect2(Vector2(bar_x, h * 0.678), Vector2(bar_w, 24.0))
 	var st_border: Color = UiThemeV2.COL_STAMINA_LOW if _stamina_flash > 0.1 else UiThemeV2.COCOA_DARK
-	UiThemeV2.draw_rounded_box(self, st_rect, Color(0.26, 0.16, 0.12, 0.82), st_border, 10.0, 2.2)
 	var st_ratio: float = clampf(_disp_stamina / maxf(1.0, _max_stamina), 0.0, 1.0)
-	if st_ratio > 0.01:
-		var st_fill_col: Color = UiThemeV2.COL_STAMINA_LOW if _stamina_flash > 0.25 else UiThemeV2.COL_STAMINA
-		var sf := Rect2(st_rect.position + Vector2(3.0, 3.0), Vector2((st_rect.size.x - 6.0) * st_ratio, st_rect.size.y - 6.0))
-		UiThemeV2.draw_rounded_box(self, sf, st_fill_col, Color(0, 0, 0, 0), 7.0, 0.0)
-		var shimmer_x: float = sf.position.x + fmod(_anim_time * 90.0, maxf(12.0, sf.size.x))
-		if shimmer_x < sf.end.x - 6.0:
-			draw_rect(Rect2(Vector2(shimmer_x, sf.position.y + 2.0), Vector2(10.0, sf.size.y - 4.0)), Color(1.0, 0.94, 0.72, 0.42), true)
+	var st_fill_col: Color = UiThemeV2.COL_STAMINA_LOW if _stamina_flash > 0.25 else UiThemeV2.COL_STAMINA
+	UiThemeV2.draw_glossy_bar(self, st_rect, st_ratio, st_ratio, st_fill_col, Color(1.0, 0.92, 0.68, 1.0), Color(0.26, 0.16, 0.12, 0.84), st_border, 10.0, 2.0)
+	if st_ratio > 0.02:
+		var sf_w: float = (st_rect.size.x - 6.0) * st_ratio
+		var shimmer_x: float = st_rect.position.x + 3.0 + fmod(_anim_time * 90.0, maxf(12.0, sf_w))
+		if shimmer_x < st_rect.position.x + 3.0 + sf_w - 8.0:
+			draw_rect(Rect2(Vector2(shimmer_x, st_rect.position.y + 5.0), Vector2(10.0, st_rect.size.y - 10.0)), Color(1.0, 0.94, 0.72, 0.36), true)
 
 	var st_txt: String = "火候 %.1f / %.1f" % [_stamina, _max_stamina]
 	if _stamina_flash > 0.25:
@@ -1189,21 +1333,16 @@ func _draw_customer_side(w: float, h: float) -> void:
 		UiThemeV2.COCOA_DARK, 3
 	)
 
-	# Customer Target Hunger Bar + Prominent Picky Shield Barrier
+	# Customer Target Hunger Bar (glossy honey-gold gauge + trailing impact ghost bar!)
 	var hg_rect := Rect2(Vector2(bar_x, h * 0.605), Vector2(bar_w, 28.0))
 	var has_cshield: bool = (_customer_shield > 0.5)
 	if has_cshield:
 		UiThemeV2.draw_rounded_box(self, hg_rect.grow(2.5), Color(0.30, 0.76, 1.0, 0.28), Color(0.45, 0.88, 1.0, 0.95), 13.0, 2.4)
 	var hg_rim: Color = Color(0.38, 0.84, 1.0, 1.0) if has_cshield else UiThemeV2.COCOA_DARK
-	UiThemeV2.draw_rounded_box(self, hg_rect, Color(0.26, 0.16, 0.12, 0.88), hg_rim, 11.0, 2.4 if has_cshield else 2.2)
-
 	var hg_ratio: float = clampf(_disp_hunger / maxf(1.0, _customer_target), 0.0, 1.0)
+	var hg_ghost: float = clampf(_ghost_hunger / maxf(1.0, _customer_target), 0.0, 1.0)
 	var inner_w: float = hg_rect.size.x - 6.0
-	if hg_ratio > 0.005:
-		var hf := Rect2(hg_rect.position + Vector2(3.0, 3.0), Vector2(inner_w * hg_ratio, hg_rect.size.y - 6.0))
-		UiThemeV2.draw_rounded_box(self, hf, UiThemeV2.COL_HUNGER, Color(0, 0, 0, 0), 8.0, 0.0)
-		var hi := Rect2(hf.position + Vector2(4.0, 2.0), Vector2(maxf(0.0, hf.size.x - 8.0), 6.0))
-		draw_rect(hi, Color(1.0, 0.94, 0.66, 0.55), true)
+	UiThemeV2.draw_glossy_bar(self, hg_rect, hg_ratio, hg_ghost, UiThemeV2.COL_HUNGER, Color(1.0, 0.95, 0.70, 1.0), Color(0.26, 0.16, 0.12, 0.88), hg_rim, 11.0, 2.2)
 
 	# Subtle 25%/50%/75% fullness guide ticks & 100% golden goal star on right rim
 	for tk: int in range(1, 4):
@@ -1243,10 +1382,10 @@ func _draw_customer_side(w: float, h: float) -> void:
 		)
 	elif battle_active:
 		var remain: int = maxi(0, int(ceilf(_customer_target - _customer_hunger)))
-		var goal_bg: Color = Color(0.95, 0.99, 0.92, 0.96) if remain == 0 else Color(1.0, 0.955, 0.855, 0.96)
-		var goal_rim: Color = UiThemeV2.COL_SUCCESS if remain == 0 else UiThemeV2.COL_HUNGER.darkened(0.15)
-		UiThemeV2.draw_rounded_box(self, tr_rect, goal_bg, goal_rim, 10.0, 1.8)
-		var goal_txt: String = "已喂满 100% · 胜利!" if remain == 0 else ("目标:喂满100%%获胜 · 还差%d" % remain)
+		var goal_bg: Color = Color(0.94, 0.99, 0.91, 0.95) if remain == 0 else Color(1.0, 0.962, 0.885, 0.92)
+		var goal_rim: Color = UiThemeV2.COL_SUCCESS if remain == 0 else Color(0.84, 0.64, 0.34, 0.55)
+		UiThemeV2.draw_soft_pill(self, tr_rect, goal_bg, goal_rim, 10.0, false)
+		var goal_txt: String = "喂满 100% · 获胜!" if remain == 0 else ("还差 %d 饱食获胜" % remain)
 		draw_string(
 			f_bold,
 			Vector2(tr_rect.position.x + 4.0, tr_rect.position.y + 17.0),
@@ -1257,16 +1396,16 @@ func _draw_customer_side(w: float, h: float) -> void:
 			UiThemeV2.COL_SUCCESS.darkened(0.15) if remain == 0 else UiThemeV2.COCOA_DARK
 		)
 	else:
-		UiThemeV2.draw_rounded_box(self, tr_rect, Color(1.0, 0.955, 0.855, 0.96), UiThemeV2.COL_HUNGER.darkened(0.15), 10.0, 1.8)
+		UiThemeV2.draw_soft_pill(self, tr_rect, Color(1.0, 0.962, 0.885, 0.92), Color(0.84, 0.64, 0.34, 0.55), 10.0, false)
 		var extra_parts: Array[String] = []
 		if customer_def != null:
 			if customer_def.shield_per_attack > 0.0:
-				extra_parts.append("蓝盾+%d" % int(roundf(customer_def.shield_per_attack)))
+				extra_parts.append("蓝盾 +%d" % int(roundf(customer_def.shield_per_attack)))
 			if customer_def.chill_per_attack > 0:
-				extra_parts.append("凉%d" % customer_def.chill_per_attack)
-		var prep_goal: String = "目标:喂满100%获胜"
+				extra_parts.append("凉掉 +%d" % customer_def.chill_per_attack)
+		var prep_goal: String = "喂满即胜"
 		if not extra_parts.is_empty():
-			prep_goal += " · " + "/".join(extra_parts)
+			prep_goal += " · " + " · ".join(extra_parts)
 		draw_string(
 			f_bold,
 			Vector2(tr_rect.position.x + 4.0, tr_rect.position.y + 17.0),
@@ -1274,7 +1413,7 @@ func _draw_customer_side(w: float, h: float) -> void:
 			HORIZONTAL_ALIGNMENT_CENTER,
 			tr_rect.size.x - 8.0,
 			12,
-			UiThemeV2.COCOA_DARK
+			UiThemeV2.COCOA_MID
 		)
 
 
@@ -1324,6 +1463,7 @@ func _draw_status_strip(w: float, h: float) -> void:
 	var pill_h: float = 42.0
 	var y: float = h * 0.798
 
+	_status_rects.clear()
 	for i: int in range(count):
 		var key: String = STATUS_KEYS[i]
 		var val: int = int(_status_values.get(key, 0))
@@ -1333,13 +1473,16 @@ func _draw_status_strip(w: float, h: float) -> void:
 
 		var x: float = margin_x + float(i) * (pill_w + gap)
 		var rect := Rect2(Vector2(x, y), Vector2(pill_w, pill_h))
+		_status_rects[key] = rect
 		if pop > 0.01:
 			var g: float = sin(pop * PI) * 3.5
 			rect = rect.grow(g)
 
-		var bg: Color = Color(1.0, 0.978, 0.935, 0.98) if active else Color(0.955, 0.910, 0.845, 0.72)
-		var border: Color = col if active else Color(0.65, 0.54, 0.44, 0.65)
-		UiThemeV2.draw_rounded_box(self, rect, bg, border, 12.0, 2.4 if active else 1.5)
+		if active:
+			UiThemeV2.draw_rounded_box(self, Rect2(rect.position + Vector2(0.0, 2.0), rect.size), Color(col.r, col.g, col.b, 0.22), Color(0, 0, 0, 0), 12.0, 0.0)
+			UiThemeV2.draw_rounded_box(self, rect, Color(1.0, 0.985, 0.950, 0.98), col, 12.0, 2.2)
+		else:
+			UiThemeV2.draw_soft_pill(self, rect, Color(0.965, 0.922, 0.860, 0.78), Color(0.76, 0.64, 0.52, 0.36), 12.0, false)
 
 		var icon_center := Vector2(rect.position.x + 19.0, rect.position.y + rect.size.y * 0.5)
 		UiThemeV2.draw_status_icon(self, key, icon_center, 10.5)

@@ -36,6 +36,7 @@ var _press_start_global: Vector2 = Vector2.ZERO
 var _press_dragged: bool = false
 
 var _anim_time: float = 0.0
+var _idle_redraw_accum: float = 0.0
 var _btn_reroll: Button = null
 var _btn_battle: Button = null
 
@@ -101,7 +102,7 @@ func _layout_zones() -> void:
 		var cx: float = margin_x + float(i) * (card_w + card_gap)
 		var r := Rect2(Vector2(cx, card_y), Vector2(card_w, card_h))
 		_offer_rects.append(r)
-		_lock_rects.append(Rect2(Vector2(cx + 5.0, card_y + 5.0), Vector2(28.0, 28.0)))
+		_lock_rects.append(Rect2(Vector2(cx + 2.0, card_y + 2.0), Vector2(38.0, 38.0)))
 
 	# Row 3: 4-Slot Prep Bench (left) + Drag-to-Sell Zone (right)
 	var row3_y: float = card_y + card_h + 10.0
@@ -215,8 +216,13 @@ func _refresh_buttons() -> void:
 
 func _process(delta: float) -> void:
 	_anim_time += delta
-	if _drag_in_progress or not battle_active:
+	if _drag_in_progress:
 		queue_redraw()
+	elif not battle_active:
+		_idle_redraw_accum += delta
+		if _idle_redraw_accum >= 0.065:
+			_idle_redraw_accum = 0.0
+			queue_redraw()
 
 
 # --- Input Handling ---
@@ -318,7 +324,8 @@ func _emit_offer_hint(offer: Dictionary) -> void:
 	else:
 		var def: V2Types.DishDef = run_state.catalog.get_dish(item_id)
 		if def != null:
-			hover_hint_changed.emit("【商店】%s (%d金 · CD%.1fs · 耗%.1f) · %s" % [def.display_name, int(offer.get("cost", def.cost)), def.cooldown, def.stamina_cost, UiThemeV2.strip_emojis(def.description)])
+			var o_star: int = clampi(int(offer.get("star", 1)), 1, V2Types.MAX_STAR)
+			hover_hint_changed.emit("【商店】%s(%d星) %d金 · CD%.1fs · 耗%.1f · %s" % [def.display_name, o_star, int(offer.get("cost", def.cost)), def.cooldown, def.stamina_cost, UiThemeV2.strip_emojis(def.description)])
 
 
 func _emit_dish_hint(inst: V2Types.DishInstance) -> void:
@@ -331,7 +338,7 @@ func _emit_dish_hint(inst: V2Types.DishInstance) -> void:
 
 # --- Smart Synergy Helper (Merge / Fusion Hint Badges on Shop Cards) ---
 
-func _compute_offer_synergy_tag(dish_id: String) -> Dictionary:
+func _compute_offer_synergy_tag(dish_id: String, offer_star: int = 1) -> Dictionary:
 	if run_state == null or run_state.grid == null:
 		return {}
 	var owned: Array[V2Types.DishInstance] = run_state.grid.get_all_items()
@@ -340,7 +347,7 @@ func _compute_offer_synergy_tag(dish_id: String) -> Dictionary:
 	for inst: V2Types.DishInstance in owned:
 		if run_state.catalog.find_recipe_for_pair(inst.dish_id, dish_id) != null:
 			can_fuse = true
-		if inst.dish_id == dish_id and inst.star < V2Types.MAX_STAR:
+		if inst.dish_id == dish_id and inst.star == offer_star and inst.star < V2Types.MAX_STAR:
 			can_merge = true
 	if can_fuse:
 		return {"text": "可融合!", "bg": UiThemeV2.RARITY_LEGEND_BORDER, "fg": UiThemeV2.CREAM_BG}
@@ -412,6 +419,7 @@ func _draw_shop_offers() -> void:
 		var on_sale: bool = bool(offer.get("on_sale", false))
 		var cost: int = int(offer.get("cost", 0))
 		var base_cost: int = int(offer.get("base_cost", cost))
+		var offer_star: int = clampi(int(offer.get("star", 1)), 1, V2Types.MAX_STAR)
 		var kind: String = str(offer.get("kind", "dish"))
 		var item_id: String = str(offer.get("item_id", ""))
 
@@ -447,23 +455,27 @@ func _draw_shop_offers() -> void:
 		var rim_c: Color = UiThemeV2.get_rarity_border(rarity)
 		var affordable: bool = (run_state.gold >= cost)
 
-		# 4-tier Rarity outer glow for Rare / Epic / Legendary
-		if rarity >= V2Types.Rarity.RARE:
+		# 4-tier Rarity (or 2★ Golden Offer!) outer glow
+		if offer_star >= 2 or rarity >= V2Types.Rarity.RARE:
 			var glow_p: float = 0.55 + 0.45 * sin(_anim_time * 3.8 + float(i))
-			var g_alpha: float = 0.24 if rarity == V2Types.Rarity.RARE else (0.36 if rarity == V2Types.Rarity.EPIC else 0.48)
+			var g_col: Color = UiThemeV2.COL_CRIT_GOLD if offer_star >= 2 else rim_c
+			var g_alpha: float = 0.44 if offer_star >= 2 else (0.24 if rarity == V2Types.Rarity.RARE else (0.36 if rarity == V2Types.Rarity.EPIC else 0.48))
 			UiThemeV2.draw_rounded_box(
 				self,
 				r.grow(2.5),
-				Color(rim_c.r, rim_c.g, rim_c.b, g_alpha * 0.55 * glow_p),
-				Color(rim_c.r, rim_c.g, rim_c.b, minf(1.0, g_alpha * 2.2 * glow_p)),
+				Color(g_col.r, g_col.g, g_col.b, g_alpha * 0.55 * glow_p),
+				Color(g_col.r, g_col.g, g_col.b, minf(1.0, g_alpha * 2.2 * glow_p)),
 				16.0,
-				2.4
+				2.6 if offer_star >= 2 else 2.4
 			)
 
-		# Main card body
-		var card_border: Color = UiThemeV2.COL_CRIT_GOLD if locked else rim_c
-		var bw: float = 3.0 if (locked or rarity >= V2Types.Rarity.EPIC) else 2.2
+		# Tactile 3D bottom lip + Main card body
+		var card_border: Color = UiThemeV2.COL_CRIT_GOLD if (locked or offer_star >= 2) else rim_c
+		var bw: float = 3.0 if (locked or offer_star >= 2 or rarity >= V2Types.Rarity.EPIC) else 2.0
+		UiThemeV2.draw_rounded_box(self, Rect2(r.position + Vector2(0.0, 3.0), r.size), card_border.darkened(0.24), Color(0, 0, 0, 0), 14.0, 0.0)
 		UiThemeV2.draw_rounded_box(self, r, bg_c, card_border, 14.0, bw)
+		# Crisp creamy top gloss
+		UiThemeV2.draw_rounded_box(self, Rect2(Vector2(r.position.x + 10.0, r.position.y + 3.0), Vector2(r.size.x - 20.0, 4.0)), Color(1.0, 1.0, 1.0, 0.50), Color(0, 0, 0, 0), 2.5, 0.0)
 
 		# Subtle top header band by archetype or pouch cell color
 		var band_col: Color = UiThemeV2.get_cell_accent(pouch_def.cell_kind) if pouch_def != null else UiThemeV2.get_archetype_color(arch)
@@ -471,8 +483,8 @@ func _draw_shop_offers() -> void:
 		draw_rect(band_r, Color(band_col.r, band_col.g, band_col.b, 0.78), true)
 
 		# Responsive vertical layout inside offer card (adapts cleanly to notch/safe-area heights)
-		var price_h: float = 25.0
-		var price_r := Rect2(Vector2(r.position.x + 10.0, r.end.y - price_h - 6.0), Vector2(r.size.x - 20.0, price_h))
+		var price_h: float = 26.0
+		var price_r := Rect2(Vector2(r.position.x + 9.0, r.end.y - price_h - 6.0), Vector2(r.size.x - 18.0, price_h))
 		var sub_y: float = price_r.position.y - 5.0
 		var title_y: float = sub_y - 16.0
 		var art_top: float = r.position.y + 30.0
@@ -486,21 +498,28 @@ func _draw_shop_offers() -> void:
 			UiThemeV2.draw_rounded_box(self, ptag, UiThemeV2.WOOD_DARK, UiThemeV2.COCOA_DARK, 7.0, 1.2)
 			draw_string(f_bold, Vector2(ptag.position.x, ptag.position.y + 13.5), "格子袋", HORIZONTAL_ALIGNMENT_CENTER, ptag.size.x, 10, UiThemeV2.CREAM_BG)
 		elif dish_def != null:
+			if offer_star >= 2:
+				draw_circle(art_center, 34.0, Color(1.0, 0.86, 0.28, 0.34))
 			var tex: Texture2D = UiThemeV2.load_texture_cached(dish_def.sprite_path)
 			if tex != null:
 				var icon_sz: float = clampf(art_h * 0.96, 52.0, 72.0)
 				draw_texture_rect(tex, Rect2(art_center - Vector2(icon_sz, icon_sz) * 0.5, Vector2(icon_sz, icon_sz)), false, Color.WHITE)
 			# Mini shape footprint indicator (bottom-right of art area)
 			_draw_mini_shape_dots(Vector2(r.end.x - 28.0, art_bot - 4.0), shape_kind, band_col)
+			# Distinct Star Tier Badge (top-right, or directly below 50%OFF if on sale!)
+			var star_pill_w: float = 10.0 + float(offer_star) * 11.5
+			var star_y: float = r.position.y + (29.0 if on_sale else 7.0)
+			_draw_star_badge_pill(Vector2(r.end.x - star_pill_w - 6.0, star_y), offer_star)
 			# Synergy hint badge ("可融合!" / "可升星") placed cleanly below top-left lock to never collide with 50%OFF
-			var syn: Dictionary = _compute_offer_synergy_tag(dish_def.id)
+			var syn: Dictionary = _compute_offer_synergy_tag(dish_def.id, offer_star)
 			if not syn.is_empty():
 				var s_pill := Rect2(Vector2(r.position.x + 5.0, r.position.y + 37.0), Vector2(46.0, 17.0))
 				UiThemeV2.draw_rounded_box(self, s_pill, syn["bg"] as Color, UiThemeV2.COCOA_DARK, 6.0, 1.2)
 				draw_string(f_bold, Vector2(s_pill.position.x, s_pill.position.y + 12.5), str(syn["text"]), HORIZONTAL_ALIGNMENT_CENTER, s_pill.size.x, 9, syn["fg"] as Color)
 
-		# Top-left Padlock Toggle Button (vector icon, zero emoji)
-		_draw_padlock_button(_lock_rects[i], locked)
+		# Top-left Padlock Toggle Button (generous 38x38 touch hit area, clean 28x28 visual badge)
+		var visual_lock := Rect2(_lock_rects[i].position + Vector2(3.0, 3.0), Vector2(28.0, 28.0))
+		_draw_padlock_button(visual_lock, locked)
 
 		# Top-right 50% OFF Crimson Sale Badge!
 		if on_sale:
@@ -519,11 +538,13 @@ func _draw_shop_offers() -> void:
 			sub_txt = "%s · %.1fs" % [V2Types.archetype_label(dish_def.archetype), dish_def.cooldown]
 		draw_string(UiThemeV2.get_font_regular(), Vector2(r.position.x + 4.0, sub_y), sub_txt, HORIZONTAL_ALIGNMENT_CENTER, r.size.x - 8.0, 11, UiThemeV2.COCOA_MID)
 
-		# Bottom Price Pill
+		# Bottom Price Pill (3D tactile clay button lip + subtle glossy top shine!)
 		var p_bg: Color = UiThemeV2.COL_SUCCESS if affordable else Color(0.76, 0.34, 0.30, 0.85)
 		if on_sale and affordable:
 			p_bg = UiThemeV2.COL_CRIT_RED
-		UiThemeV2.draw_rounded_box(self, price_r, p_bg, UiThemeV2.COCOA_DARK, 9.0, 1.6)
+		UiThemeV2.draw_rounded_box(self, Rect2(price_r.position + Vector2(0.0, 2.4), price_r.size), p_bg.darkened(0.32), Color(0, 0, 0, 0), 9.0, 0.0)
+		UiThemeV2.draw_rounded_box(self, price_r, p_bg, UiThemeV2.COCOA_DARK, 9.0, 1.5)
+		UiThemeV2.draw_rounded_box(self, Rect2(price_r.position + Vector2(5.0, 2.0), Vector2(price_r.size.x - 10.0, 4.0)), Color(1.0, 1.0, 1.0, 0.32), Color(0, 0, 0, 0), 2.5, 0.0)
 		UiThemeV2.draw_status_icon(self, "gold", Vector2(price_r.position.x + 15.0, price_r.get_center().y), 7.5)
 		var price_str: String = "%d金" % cost
 		if on_sale and base_cost > cost:
@@ -567,6 +588,29 @@ func _draw_mini_shape_dots(origin: Vector2, shape_kind: int, col: Color) -> void
 		UiThemeV2.draw_rounded_box(self, r, col, UiThemeV2.COCOA_DARK, 2.0, 1.0)
 
 
+func _draw_star_badge_pill(pos: Vector2, star_lv: int) -> void:
+	var lv: int = clampi(star_lv, 1, V2Types.MAX_STAR)
+	var step_x: float = 11.5
+	var pill_w: float = 10.0 + float(lv) * step_x
+	var pill_h: float = 17.0
+	var pr := Rect2(pos, Vector2(pill_w, pill_h))
+	var bg: Color = Color(0.36, 0.24, 0.16, 0.90)
+	var rim: Color = Color(0.86, 0.72, 0.52, 0.95)
+	var sc_col: Color = Color(1.0, 0.88, 0.45, 1.0)
+	if lv == 2:
+		bg = Color(0.76, 0.42, 0.08, 0.96)
+		rim = Color(1.0, 0.90, 0.42, 1.0)
+		sc_col = Color(1.0, 0.95, 0.58, 1.0)
+	elif lv >= 3:
+		bg = Color(0.62, 0.16, 0.42, 0.96)
+		rim = UiThemeV2.COL_CRIT_GOLD
+		sc_col = UiThemeV2.COL_CRIT_GOLD
+	UiThemeV2.draw_rounded_box(self, pr, bg, rim, 8.0, 1.4)
+	var cy: float = pr.position.y + pill_h * 0.5
+	for i: int in range(lv):
+		UiThemeV2.draw_star(self, Vector2(pr.position.x + 10.5 + float(i) * step_x, cy), 5.0, sc_col, UiThemeV2.COCOA_DARK, true, 1.0)
+
+
 func _draw_padlock_button(rect: Rect2, locked: bool) -> void:
 	var bg: Color = UiThemeV2.COL_CRIT_GOLD if locked else Color(1.0, 0.97, 0.91, 0.92)
 	var rim: Color = UiThemeV2.COCOA_DARK if locked else UiThemeV2.WOOD_DARK
@@ -589,7 +633,8 @@ func _draw_storage_bench() -> void:
 	UiThemeV2.draw_rounded_box(self, _storage_panel_rect, bg_c, border_c, 14.0, 2.4 if _storage_hovered else 2.0)
 
 	var used: int = run_state.grid.storage.size()
-	var hdr: String = "备菜区 (%d/%d) · 拖拽上盘或点击自动摆盘" % [used, V2Types.STORAGE_CAPACITY]
+	var overflow_tag: String = " (+%d溢出)" % (used - V2Types.STORAGE_CAPACITY) if used > V2Types.STORAGE_CAPACITY else ""
+	var hdr: String = "备菜区 %d/%d%s · 拖上盘或点选" % [mini(used, V2Types.STORAGE_CAPACITY), V2Types.STORAGE_CAPACITY, overflow_tag]
 	if _storage_hovered:
 		hdr = "松手收入备菜区 (%d/%d)" % [used, V2Types.STORAGE_CAPACITY]
 	draw_string(
@@ -605,7 +650,7 @@ func _draw_storage_bench() -> void:
 	for j: int in range(_storage_rects.size()):
 		var sr: Rect2 = _storage_rects[j]
 		if j >= run_state.grid.storage.size():
-			UiThemeV2.draw_rounded_box(self, sr, Color(0.87, 0.78, 0.67, 0.65), UiThemeV2.WOOD_MID, 10.0, 1.5)
+			UiThemeV2.draw_rounded_box(self, sr, Color(0.86, 0.77, 0.66, 0.56), Color(0.68, 0.54, 0.40, 0.32), 10.0, 1.1)
 			draw_string(UiThemeV2.get_font_regular(), Vector2(sr.position.x, sr.get_center().y + 4.0), "空备菜格", HORIZONTAL_ALIGNMENT_CENTER, sr.size.x, 11, UiThemeV2.COCOA_SOFT)
 			continue
 
@@ -627,9 +672,8 @@ func _draw_storage_bench() -> void:
 			var ic := Vector2(sr.get_center().x, sr.position.y + 33.0)
 			draw_texture_rect(tex, Rect2(ic - Vector2(isz, isz) * 0.5, Vector2(isz, isz)), false, Color(1.0, 1.0, 1.0, alpha))
 
-		# Star pips top-left
-		for st: int in range(inst.star):
-			UiThemeV2.draw_star(self, Vector2(sr.position.x + 11.0 + float(st) * 10.0, sr.position.y + 11.0), 4.5, UiThemeV2.COL_CRIT_GOLD, UiThemeV2.COCOA_DARK, true, 1.1)
+		# Distinct pill-backed star badge top-left (matches board & shop cards)
+		_draw_star_badge_pill(Vector2(sr.position.x + 4.0, sr.position.y + 4.0), inst.star)
 
 		# Mini shape indicator top-right
 		_draw_mini_shape_dots(Vector2(sr.end.x - 22.0, sr.position.y + 6.0), def.shape_kind, UiThemeV2.get_archetype_color(def.archetype))
@@ -655,7 +699,7 @@ func _draw_sell_zone() -> void:
 		draw_string(f_bold, Vector2(r.position.x + 6.0, r.position.y + 68.0), "松手出售!" if _sell_hovered else "拖入此处出售", HORIZONTAL_ALIGNMENT_CENTER, r.size.x - 12.0, 17, txt_col)
 		draw_string(f_bold, Vector2(r.position.x + 6.0, r.position.y + 96.0), "+%d 金币" % _sell_refund_preview, HORIZONTAL_ALIGNMENT_CENTER, r.size.x - 12.0, 19, UiThemeV2.COL_CRIT_GOLD if _sell_hovered else UiThemeV2.COCOA_DARK)
 	else:
-		UiThemeV2.draw_rounded_box(self, r, Color(0.945, 0.875, 0.775, 0.92), UiThemeV2.WOOD_DARK, 14.0, 2.0)
+		UiThemeV2.draw_soft_pill(self, r, Color(0.945, 0.875, 0.775, 0.90), Color(0.68, 0.54, 0.40, 0.52), 14.0, false)
 		UiThemeV2.draw_status_icon(self, "gold", Vector2(r.get_center().x, r.position.y + 32.0), 13.0)
 		draw_string(f_bold, Vector2(r.position.x + 6.0, r.position.y + 68.0), "拖拽出售区", HORIZONTAL_ALIGNMENT_CENTER, r.size.x - 12.0, 15, UiThemeV2.COCOA_DARK)
-		draw_string(UiThemeV2.get_font_regular(), Vector2(r.position.x + 6.0, r.position.y + 92.0), "拖入料理回收 60% 金币", HORIZONTAL_ALIGNMENT_CENTER, r.size.x - 12.0, 12, UiThemeV2.COCOA_MID)
+		draw_string(UiThemeV2.get_font_regular(), Vector2(r.position.x + 6.0, r.position.y + 92.0), "拖入回收 60% 金币", HORIZONTAL_ALIGNMENT_CENTER, r.size.x - 12.0, 12, UiThemeV2.COCOA_MID)

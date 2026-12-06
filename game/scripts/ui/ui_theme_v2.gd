@@ -56,6 +56,7 @@ static var _font_regular: SystemFont = null
 static var _font_bold: SystemFont = null
 static var _app_theme: Theme = null
 static var _tex_cache: Dictionary = {} # String -> Texture2D
+static var _rounded_box_cache: Dictionary = {} # String -> StyleBoxFlat
 
 
 static func get_font_regular() -> Font:
@@ -165,13 +166,25 @@ static func make_button_style(
 	bg_color: Color,
 	border_color: Color = COCOA_DARK,
 	radius: int = 12,
-	border_w: int = 2
+	border_w: int = 2,
+	pressed: bool = false
 ) -> StyleBoxFlat:
-	var sb := make_panel_style(bg_color, border_color, radius, border_w, 3)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg_color
+	sb.border_color = border_color
+	sb.border_width_left = border_w
+	sb.border_width_right = border_w
+	sb.border_width_top = border_w
+	# Tactile 3D clay/cookie bottom lip that physically depresses on press!
+	sb.border_width_bottom = border_w if pressed else (border_w + 3)
+	sb.set_corner_radius_all(radius)
+	sb.shadow_color = SHADOW_SOFT
+	sb.shadow_size = 1 if pressed else 4
+	sb.shadow_offset = Vector2(0.0, 1.0 if pressed else 2.5)
 	sb.content_margin_left = 10.0
 	sb.content_margin_right = 10.0
-	sb.content_margin_top = 6.0
-	sb.content_margin_bottom = 6.0
+	sb.content_margin_top = 8.0 if pressed else 5.0
+	sb.content_margin_bottom = 4.0 if pressed else 7.0
 	return sb
 
 
@@ -182,9 +195,55 @@ static func style_action_button(btn: Button, bg: Color, hover_bg: Color, text_co
 	btn.add_theme_color_override("font_color", text_col)
 	btn.add_theme_color_override("font_hover_color", text_col)
 	btn.add_theme_color_override("font_pressed_color", text_col)
-	btn.add_theme_stylebox_override("normal", make_button_style(bg, COCOA_DARK, 14, 3))
-	btn.add_theme_stylebox_override("hover", make_button_style(hover_bg, COCOA_DARK, 14, 3))
-	btn.add_theme_stylebox_override("pressed", make_button_style(bg.darkened(0.12), COCOA_DARK, 14, 3))
+	btn.add_theme_stylebox_override("normal", make_button_style(bg, COCOA_DARK, 14, 2, false))
+	btn.add_theme_stylebox_override("hover", make_button_style(hover_bg, COCOA_DARK, 14, 2, false))
+	btn.add_theme_stylebox_override("pressed", make_button_style(bg.darkened(0.10), COCOA_DARK, 14, 2, true))
+
+
+static func draw_soft_pill(
+	ci: CanvasItem,
+	rect: Rect2,
+	bg_col: Color,
+	rim_col: Color = Color(0.70, 0.56, 0.42, 0.42),
+	radius: float = 11.0,
+	with_shadow: bool = false
+) -> void:
+	if with_shadow:
+		draw_rounded_box(ci, Rect2(rect.position + Vector2(0.0, 2.0), rect.size), Color(0.28, 0.17, 0.10, 0.12), Color(0, 0, 0, 0), radius, 0.0)
+	draw_rounded_box(ci, rect, bg_col, rim_col, radius, 1.2)
+
+
+static func draw_glossy_bar(
+	ci: CanvasItem,
+	rect: Rect2,
+	ratio: float,
+	ghost_ratio: float,
+	fill_col: Color,
+	hi_col: Color,
+	track_col: Color = Color(0.24, 0.15, 0.11, 0.88),
+	rim_col: Color = COCOA_DARK,
+	radius: float = 11.0,
+	border_w: float = 2.0
+) -> void:
+	draw_rounded_box(ci, rect, track_col, rim_col, radius, border_w)
+	var pad: float = 3.0
+	var inner_w: float = maxf(0.0, rect.size.x - pad * 2.0)
+	var inner_h: float = maxf(2.0, rect.size.y - pad * 2.0)
+	var r_in: float = maxf(4.0, radius - 3.0)
+	var r_main: float = clampf(ratio, 0.0, 1.0)
+	var r_ghost: float = clampf(ghost_ratio, 0.0, 1.0)
+
+	# Trailing white-gold catch-up ghost bar (Miisan liquid-UI impact feel!)
+	if r_ghost > r_main + 0.008:
+		var gr := Rect2(rect.position + Vector2(pad, pad), Vector2(inner_w * r_ghost, inner_h))
+		draw_rounded_box(ci, gr, Color(1.0, 0.96, 0.84, 0.72), Color(0, 0, 0, 0), r_in, 0.0)
+	if r_main > 0.005:
+		var fr := Rect2(rect.position + Vector2(pad, pad), Vector2(inner_w * r_main, inner_h))
+		draw_rounded_box(ci, fr, fill_col, Color(0, 0, 0, 0), r_in, 0.0)
+		# Lush top jelly specular highlight band
+		if fr.size.x > 10.0:
+			var hi_r := Rect2(fr.position + Vector2(4.0, 1.8), Vector2(fr.size.x - 8.0, maxf(3.0, inner_h * 0.34)))
+			draw_rounded_box(ci, hi_r, Color(hi_col.r, hi_col.g, hi_col.b, 0.52), Color(0, 0, 0, 0), maxf(2.0, r_in * 0.5), 0.0)
 
 
 static func get_archetype_color(arch: int) -> Color:
@@ -318,11 +377,21 @@ static func draw_rounded_box(
 	radius: float = 10.0,
 	border_w: float = 2.0
 ) -> void:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = fill_col
-	sb.border_color = border_col
-	sb.set_border_width_all(int(roundf(border_w)))
-	sb.set_corner_radius_all(int(roundf(radius)))
+	var r_i: int = int(roundf(radius))
+	var bw_i: int = int(roundf(border_w))
+	var key: String = "%d_%d_%d_%d" % [fill_col.to_rgba32(), border_col.to_rgba32(), r_i, bw_i]
+	var sb: StyleBoxFlat = null
+	if _rounded_box_cache.has(key):
+		sb = _rounded_box_cache[key] as StyleBoxFlat
+	else:
+		if _rounded_box_cache.size() >= 384:
+			_rounded_box_cache.clear()
+		sb = StyleBoxFlat.new()
+		sb.bg_color = fill_col
+		sb.border_color = border_col
+		sb.set_border_width_all(bw_i)
+		sb.set_corner_radius_all(r_i)
+		_rounded_box_cache[key] = sb
 	canvas.draw_style_box(sb, rect)
 
 

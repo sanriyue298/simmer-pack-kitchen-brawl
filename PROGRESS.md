@@ -1,6 +1,6 @@
 # 咕嘟便当 2.0：厨王背包乱斗（Simmer Pack: Kitchen Brawl）— 研发进度与分阶段计划
 
-**最后更新**：2026-12-05 · **工作区根目录**：`D:\2 GAME` · **规范总纲**：`GEMINI.md` · **核心策划**：`docs/GDD_V2.md`
+**最后更新**：2026-12-06 · **线上基准**：TapTap `v1.0.0 (100)` → 当前交付 `v1.1.0 (110)` · **工作区根目录**：`D:\2 GAME` · **规范总纲**：`GEMINI.md` · **核心策划**：`docs/GDD_V2.md`
 
 ---
 
@@ -100,14 +100,55 @@
   - `test_runner_v2.gd`：**142 / 142 项全绿**（零天赋 90 局三主厨基准 `73.3%` 稳健不变；满级天赋 `Lv.5×4` 15 局对照通关率 `86.7%`，新增 20 项 M6 专属贴图尺寸/透明角、品牌图、安全区换算、导出预设与终局平衡单测）；
   - **Godot 4.7.2 Vulkan Forward Mobile 实机 `720×1280` 4 态截屏目视核验**：3 主厨立绘选择页、44/44 图鉴传说精绘页、传说大菜满盘实时备战态、以及模拟刘海+手势条安全区态均确认**无重叠、无截断、无方块字**。
 
+### ✅ v1.1.0（versionCode = 110）：TapTap 首次中型更新（核心玩法深化 · 难度递进 · 全量漏洞修复 · 手游成熟度打磨）
+- **线上兼容与基线保护**：
+  - 先行将 TapTap 已上架的 `v1.0.0 (100)` 基线完整提交并打标签 `v1.0.0`（commit `4d599cb`），严格锁定包名 `com.simmerpack.kitchenbrawl`、应用名 `咕嘟便当`、同款发布密钥库与 `gl_compatibility`（OpenGL ES 3.0）渲染器，递增 `versionCode` `100 → 110`（`versionName = "1.1.0"`），支持 TapTap 无缝覆盖升级。
+  - [meta_profile.gd](file:///D:/2%20GAME/game/scripts/core/meta_profile.gd)：升级至 `PROFILE_VERSION = 2`，新增 `v1.0.0 → v1.1.0` 无损自动迁移（老玩家自动跳过首局引导、已通关玩家直接解锁 `1★` 米其林进阶，保留全部厨神星/天赋/图鉴/局中断点），落盘改为 `.tmp` 原子写入 + `.bak` 自动灾备恢复，动态化主厨通关字典并修复无尽融合累计计数。
+- **P0 / P1 / P2 漏洞、套利与手感全面根治**：
+  - [v2_types.gd](file:///D:/2%20GAME/game/scripts/core/v2_types.gd)、[run_state_v2.gd](file:///D:/2%20GAME/game/scripts/core/run_state_v2.gd) 与 [bag_grid.gd](file:///D:/2%20GAME/game/scripts/core/bag_grid.gd)：
+    - 修复半价商品买进卖出无限刷金币套利（新增 `DishInstance.paid_cost`，售价严格封顶于实付成本）；
+    - 持久化 `rng.state` 彻底堵死重开游戏刷新复读漏洞；
+    - 修复备菜区 4/4 满格时战后传说融合产物被静默丢弃的问题（支持溢出格保留与读档无损恢复），并新增 `buy_offer_to_board()` 支持备菜满时直接从商店拖买上盘；
+    - 商店格子袋刷新改为仅刷存在合法摆位的格子袋（满盘或无适配槽位自动标售罄）；
+    - 修复无尽模式第 11 关起食客饱食/攻击/护盾断崖回落问题（严格单调递增于第 10 关）。
+  - [shop_bar_v2.gd](file:///D:/2%20GAME/game/scripts/ui/shop_bar_v2.gd)、[dish_tile_v2.gd](file:///D:/2%20GAME/game/scripts/ui/dish_tile_v2.gd)、[codex_view_v2.gd](file:///D:/2%20GAME/game/scripts/ui/codex_view_v2.gd)、[talent_tree_view_v2.gd](file:///D:/2%20GAME/game/scripts/ui/talent_tree_view_v2.gd)、[battle_recap_modal.gd](file:///D:/2%20GAME/game/scripts/ui/battle_recap_modal.gd)、[ui_theme_v2.gd](file:///D:/2%20GAME/game/scripts/ui/ui_theme_v2.gd) 与 [main.gd](file:///D:/2%20GAME/game/scripts/ui/main.gd)：
+    - 商店锁单触控热区扩大至 `38×38`；新增拖拽中底部大号「旋转」悬浮按钮方便单手触屏；
+    - 修复 7 字传说料理名（如「皇家金箔甜品殿」）标签截断、图鉴多段伤害显示（如 `16(2×8)`）与天赋树 CJK 换行；移除通关弹窗无效切主厨按钮；
+    - 接入 `StyleBoxFlat` 静态缓存池与大厅/商店空闲 `15Hz` 重绘节流大幅降低安卓发热；接入安卓实体返回键分级响应（弹窗→备战暂停/回大厅→大厅二次确认退出）。
+- **新增玩法深度（主厨主动大招 · 递进难度与真 Boss · 关间厨房奇遇 · 实时详情与首局轻引导）**：
+  - **战斗中主厨主动必杀技 + 自动释放开关**（[battle_sim.gd](file:///D:/2%20GAME/game/scripts/core/battle_sim.gd)、[kitchen_arena_view.gd](file:///D:/2%20GAME/game/scripts/ui/kitchen_arena_view.gd)）：每场战斗随时间与连击充能，满 100% 可一键释放 1 次大招（波波「炽焰爆炒」清凉掉/解冻 + 3.8s 零耗火候 + 3 发火球；露露「圣霜甜盾」高额甜盾 + 回口碑 + 护盾反击；阿福「金雨满堂」+3 金币 + 必定暴击金雨），支持「手动释放 / 自动释放」一键切换并持久化偏好。
+  - **难度递进与米其林星级（`0★～5★`）+ 4 大 Boss 专属机制**（[item_catalog.gd](file:///D:/2%20GAME/game/scripts/core/item_catalog.gd)、[battle_sim.gd](file:///D:/2%20GAME/game/scripts/core/battle_sim.gd)、[lobby_view_v2.gd](file:///D:/2%20GAME/game/scripts/ui/lobby_view_v2.gd)）：收紧第 3～10 关节奏，正式实装 4 大 Boss 机制（第 3 关「挑食霜冻」冰封料理且可被炙烤融冰、第 6 关「龙息咆哮」清炙烤+重击+叠盾、第 8 关「皇家冰盾反震」、第 10 关「暴食二阶段」提速叠盾但暴击易伤 +25%）；通关后逐级解锁 `1★～5★` 进阶难度（含红心收紧、开局凉掉、狂热提前与最高 `+100%` 厨神星加成）。
+  - **8 大关间厨房奇遇事件**（[event_modal_v2.gd](file:///D:/2%20GAME/game/scripts/ui/event_modal_v2.gd)）：第 2/4/7 关及无尽每 4 关触发 3 选 1 原创事件（铁匠灶台改造师、深夜食材摊、口碑救星熟客、秘传香料瓶、格子袋清仓车、米其林赌局、神秘秘技盒、打烊休整站），完整支持 `EVENT_SELECT` 断点存档恢复。
+  - **成熟度打磨与交互升级**（[dish_inspector_popup.gd](file:///D:/2%20GAME/game/scripts/ui/dish_inspector_popup.gd)、[tutorial_overlay_v2.gd](file:///D:/2%20GAME/game/scripts/ui/tutorial_overlay_v2.gd)、[bag_board_v2.gd](file:///D:/2%20GAME/game/scripts/ui/bag_board_v2.gd)、[lobby_view_v2.gd](file:///D:/2%20GAME/game/scripts/ui/lobby_view_v2.gd)）：新增实时料理数值详情/状态规则/秘技百科弹窗、0.55s 金色融合汇聚动效、新玩家 4 步可跳过首局气泡轻引导、大厅「主厨更新黑板报 (`v1.1.0`)」与合规隐私说明弹窗。
+  - **v1.1.0 实机反馈二次精修（手绘主厨立绘 · 20:9 大棋盘重构 · 拖拽互换 · 安卓缺字根治）**：
+    - **三位主厨水彩绘本重绘**（`game/assets/sprites/chefs/`：`bobo.png` / `lulu.png` / `afu.png`）：彻底淘汰旧版程序几何多边形头像，重绘暖可可 `#4B2E20` 手绘描边 + 日系绘本水彩半身像并经三底色透明抠图质检，与食客/料理画风完全统一；
+    - **全屏布局重构与大棋盘释放**（[bag_board_v2.gd](file:///D:/2%20GAME/game/scripts/ui/bag_board_v2.gd)、[dish_inspector_popup.gd](file:///D:/2%20GAME/game/scripts/ui/dish_inspector_popup.gd)、[main.gd](file:///D:/2%20GAME/game/scripts/ui/main.gd)）：移除吃掉 30% 宽度的左右常驻杂乱侧栏，将「功能格加成/规则」收拢为顶栏「规则」一键速查弹窗，将「主厨秘技」与「金色融合线」整合为棋盘上方单条紧凑横排标签条，并改为响应式竖向预算 + `cell_px` 上限提升至 `108px`，`20:9` 全面屏下中央 `6×5` 便当格面积直接扩大约 **2 倍**；
+    - **原子化拖拽直接互换**（[bag_grid.gd](file:///D:/2%20GAME/game/scripts/core/bag_grid.gd)、[bag_board_v2.gd](file:///D:/2%20GAME/game/scripts/ui/bag_board_v2.gd)、[main.gd](file:///D:/2%20GAME/game/scripts/ui/main.gd)）：支持棋盘内同/异形料理直接互拖换位（含多格腾挪）及备菜区满 4/4 时与棋盘料理直接互换，拖拽预览新增天蓝色「松手互换位置」提示；
+    - **安卓缺字方块根治**（[item_catalog.gd](file:///D:/2%20GAME/game/scripts/core/item_catalog.gd)、[kitchen_arena_view.gd](file:///D:/2%20GAME/game/scripts/ui/kitchen_arena_view.gd)）：消除全角标点紧邻英文 `BOSS` 导致的安卓 `□` 缺字问题。
+  - **v1.1.0 第三轮品质精修（启动页/安全圆图标 · 锁定交换朝向 · 无缝多格牌面 · 2 星商店 · CC0 原声音乐与拟真打击音效 · 全套 UI 去廉价感升格）**：
+    - **启动页与安卓安全圆图标**（[rebuild_branding_v110.py](file:///D:/2%20GAME/tools/rebuild_branding_v110.py)）：将 `app_icon_fg.png` 严格收进 Android 12 `248×248` 安全圆内杜绝顶星被切；重绘上下无缝融合底色的 `boot_splash.png`（全员换上新版手绘水彩波波/露露/阿福 + 传说料理环绕）；
+    - **交换锁死原朝向 + 无缝多格一体绘制**（[bag_grid.gd](file:///D:/2%20GAME/game/scripts/core/bag_grid.gd)、[dish_tile_v2.gd](file:///D:/2%20GAME/game/scripts/ui/dish_tile_v2.gd)、[bag_board_v2.gd](file:///D:/2%20GAME/game/scripts/ui/bag_board_v2.gd)）：`plan_swap_place` 严格锁定被换料理的 `b.rotation` 绝不私自横竖翻转；`1×2 / 2×1 / 2×2 / L3` 改为整块连续无缝矩形/双臂绘制，彻底消灭腰部凹槽与传说内金框竖切线，并同步放大多格插画；
+    - **商店低概率直出 2 星 + 全界面独立星级徽章**（[run_state_v2.gd](file:///D:/2%20GAME/game/scripts/core/run_state_v2.gd)、[shop_bar_v2.gd](file:///D:/2%20GAME/game/scripts/ui/shop_bar_v2.gd)、[dish_tile_v2.gd](file:///D:/2%20GAME/game/scripts/ui/dish_tile_v2.gd)）：第 4 关起按 `6% / 10% / 14%` 刷出 `2★` 闪金商店卡（含同星合成与防套利保护），商店/备菜区/棋盘统一使用独立圆角底色 `★ / ★★ / ★★★` 徽章；
+    - **CC0 1.0 原声烘焙屋 BGM & Kenney 真实录采打击音效**（[audio_manager_v2.gd](file:///D:/2%20GAME/game/scripts/ui/audio_manager_v2.gd)、[AUDIO_LICENSE.md](file:///D:/2%20GAME/game/assets/audio/AUDIO_LICENSE.md)）：全面淘汰旧版 Python 合成 WAV，换装 `Cozy Puzzle`（95 BPM 备战 + 118 BPM 战斗 + 胜负短曲）与 Kenney Impact / RPG / Interface 真实录采多变体 Foley 音效；
+    - **全套 UI 去廉价感升格**（[ui_theme_v2.gd](file:///D:/2%20GAME/game/scripts/ui/ui_theme_v2.gd)、[kitchen_arena_view.gd](file:///D:/2%20GAME/game/scripts/ui/kitchen_arena_view.gd)、[bag_board_v2.gd](file:///D:/2%20GAME/game/scripts/ui/bag_board_v2.gd)、[shop_bar_v2.gd](file:///D:/2%20GAME/game/scripts/ui/shop_bar_v2.gd)、[main.gd](file:///D:/2%20GAME/game/scripts/ui/main.gd)）：参考 GitHub 成熟 Godot 4 UI 方案（`StyleBoxFancy` / `godot-liquid-ui` / `godot-handrow`），引入 3D 立体下沉按钮、果冻高光+白色延迟残影血条/饱食条、软色块压层去“套娃粗框”、精简 HUD 文案以及 1.06× 浮起+速度微倾拖拽手感。
+- **v1.1.0 自动化验证与实机交付**：
+  - `check_scripts_compile.gd`：**22 / 22 脚本 0 编译错**；
+  - `test_runner_v2.gd`：**189 / 189 项全绿**（覆盖旧版存档迁移、`.bak` 灾备恢复、20 道基础菜零套利、RNG 持久化、满备菜直拖上盘、锁定原朝向拖拽互换、低概率 2 星商店直出、CC0 OGG/WAV 音频加载、满盘格子袋过滤、无尽单调递增、4 大 Boss 技能、3 主厨手动/自动大招、8 大厨房奇遇与渲染器防漂移守卫）；
+  - **递进难度仿真验证**：
+    - `0★` 零天赋 90 局三主厨综合通关率由 `73.3%` 收紧至 **`56.7%`**（波波 `46.7%` / 露露 `76.7%` / 阿福 `46.7%`，平均单场 `10.0s`，局均融合 `5.11` 道）；
+    - `0★` 满天赋 `Lv.5×4` 15 局通关率：**`73.3%`**；
+    - 米其林星级 0 天赋单调递增梯度（各 30 局）：**`0★ 63.3% → 1★ 60.0% → 3★ 36.7% → 5★ 30.0%`**；
+  - **实机渲染截屏巡检**：通过 `--v110-capture` 在 OpenGL Compatibility 下抓取 5 张核心新界面（大厅米其林选星、更新黑板报、料理实时详情、厨房奇遇 3 选 1、战斗必杀就绪态），修复并复检确认 0 重叠、0 截断；
+  - **正式签名包**：[SimmerPack_v1.1.0_release.apk](file:///D:/2%20GAME/build/android/SimmerPack_v1.1.0_release.apk)（`v1.1.0 / versionCode = 110`，`apksigner verify` 通过 Scheme v2 + v3）。
+
 ### 常用命令行验证与打包（PowerShell）
 ```powershell
 & "D:\first game\tools\godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path "D:\2 GAME\game" --import
 & "D:\first game\tools\godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path "D:\2 GAME\game" --script "D:\first game\agent-skills\awesome-gamedev-agent-skills\skills\godot\godot-gdscript\assets\check_scripts_compile.gd"
 & "D:\first game\tools\godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path "D:\2 GAME\game" --script "res://tests/test_runner_v2.gd"
-& "D:\first game\tools\godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path "D:\2 GAME\game" --export-release "Android Release APK" "D:\2 GAME\build\android\SimmerPack_v2.0.0_release.apk"
+& "D:\first game\tools\godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path "D:\2 GAME\game" --export-release "Android Release APK" "D:\2 GAME\build\android\SimmerPack_v1.1.0_release.apk"
 ```
 
 ---
 
-## 二、【项目状态】M0～M6 全部达成，已具备 TapTap 测试服提审与真机安装交付能力 🎉
+## 二、【项目状态】v1.1.0 (versionCode = 110) 全部开发、回归测试、视觉巡检与签名打包已完成，可直接上传 TapTap 覆盖更新 🎉

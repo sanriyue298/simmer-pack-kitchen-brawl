@@ -14,6 +14,7 @@ var star_offsets_rotated: Array[Vector2i] = []
 var star_active_flags: Array[bool] = []
 
 var cooldown_ratio: float = 0.0
+var frost_ratio: float = 0.0
 var battle_active: bool = false
 var show_name_tag: bool = true
 var show_star_hints: bool = true
@@ -118,6 +119,7 @@ func set_battle_mode(active: bool) -> void:
 	battle_active = active
 	if not active:
 		cooldown_ratio = 0.0
+		frost_ratio = 0.0
 		_fire_pop = 0.0
 		_stall_flash = 0.0
 		_stall_label_timer = 0.0
@@ -127,6 +129,13 @@ func set_battle_mode(active: bool) -> void:
 func set_cooldown_ratio(ratio: float) -> void:
 	cooldown_ratio = clampf(ratio, 0.0, 1.0)
 	queue_redraw()
+
+
+func set_frost_ratio(ratio: float) -> void:
+	var clamped: float = clampf(ratio, 0.0, 1.0)
+	if not is_equal_approx(frost_ratio, clamped):
+		frost_ratio = clamped
+		queue_redraw()
 
 
 func trigger_fire(is_crit: bool = false) -> void:
@@ -199,6 +208,68 @@ func _find_l_elbow_center() -> Vector2:
 	return Vector2(cell_px * 0.5, cell_px * 0.5)
 
 
+func _is_rect_shape() -> bool:
+	return occupied_offsets.size() == (grid_span.x * grid_span.y) and occupied_offsets.size() > 0
+
+
+func _get_shape_rects(pad: float) -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	if occupied_offsets.is_empty():
+		return out
+	if _is_rect_shape():
+		out.append(Rect2(
+			Vector2(pad, pad),
+			Vector2(float(grid_span.x) * cell_px - pad * 2.0, float(grid_span.y) * cell_px - pad * 2.0)
+		))
+		return out
+	# L-shape (3 cells): decompose into 2 clean overlapping rectangular arms so zero pinched seams appear!
+	var min_x_row: Dictionary = {}
+	var max_x_row: Dictionary = {}
+	for c: Vector2i in occupied_offsets:
+		if not min_x_row.has(c.y):
+			min_x_row[c.y] = c.x
+			max_x_row[c.y] = c.x
+		else:
+			min_x_row[c.y] = mini(int(min_x_row[c.y]), c.x)
+			max_x_row[c.y] = maxi(int(max_x_row[c.y]), c.x)
+	var row_keys: Array = min_x_row.keys()
+	for rk: Variant in row_keys:
+		var ry: int = int(rk)
+		var x0: int = int(min_x_row[ry])
+		var x1: int = int(max_x_row[ry])
+		if x1 > x0:
+			out.append(Rect2(
+				Vector2(float(x0) * cell_px + pad, float(ry) * cell_px + pad),
+				Vector2(float(x1 - x0 + 1) * cell_px - pad * 2.0, cell_px - pad * 2.0)
+			))
+	# Vertical 2-cell arm
+	var min_y_col: Dictionary = {}
+	var max_y_col: Dictionary = {}
+	for c2: Vector2i in occupied_offsets:
+		if not min_y_col.has(c2.x):
+			min_y_col[c2.x] = c2.y
+			max_y_col[c2.x] = c2.y
+		else:
+			min_y_col[c2.x] = mini(int(min_y_col[c2.x]), c2.y)
+			max_y_col[c2.x] = maxi(int(max_y_col[c2.x]), c2.y)
+	for ck: Variant in min_y_col.keys():
+		var cx: int = int(ck)
+		var y0: int = int(min_y_col[cx])
+		var y1: int = int(max_y_col[cx])
+		if y1 > y0:
+			out.append(Rect2(
+				Vector2(float(cx) * cell_px + pad, float(y0) * cell_px + pad),
+				Vector2(cell_px - pad * 2.0, float(y1 - y0 + 1) * cell_px - pad * 2.0)
+			))
+	if out.is_empty():
+		for c3: Vector2i in occupied_offsets:
+			out.append(Rect2(
+				Vector2(float(c3.x) * cell_px + pad, float(c3.y) * cell_px + pad),
+				Vector2(cell_px - pad * 2.0, cell_px - pad * 2.0)
+			))
+	return out
+
+
 func _draw() -> void:
 	if dish_def == null:
 		return
@@ -220,97 +291,71 @@ func _draw() -> void:
 	var bg_col: Color = UiThemeV2.get_rarity_bg(rarity)
 	var border_col: Color = UiThemeV2.get_rarity_border(rarity)
 	var arch_col: Color = UiThemeV2.get_archetype_color(dish_def.archetype)
-	var pad: float = 3.5
+	var pad: float = 2.8
+	var shape_rects: Array[Rect2] = _get_shape_rects(pad)
+	var is_single_rect: bool = (shape_rects.size() == 1)
 
-	# 1. Soft drop shadow + Legendary outer aura
-	for c: Vector2i in occupied_offsets:
-		var r := Rect2(
-			Vector2(float(c.x) * cell_px + pad, float(c.y) * cell_px + pad),
-			Vector2(cell_px - pad * 2.0, cell_px - pad * 2.0)
-		)
-		var sh := Rect2(r.position + Vector2(0.0, 3.0), r.size)
-		UiThemeV2.draw_rounded_box(self, sh, UiThemeV2.SHADOW_SOFT, Color(0, 0, 0, 0), 13.0, 0.0)
+	# 1. Soft drop shadow + 3D tactile bottom lip + Legendary/Selection outer aura
+	for r: Rect2 in shape_rects:
+		var sh := Rect2(r.position + Vector2(0.0, 3.8), r.size)
+		UiThemeV2.draw_rounded_box(self, sh, Color(0.24, 0.14, 0.08, 0.26), Color(0, 0, 0, 0), 13.0, 0.0)
 		if is_fusion or highlight_fusion_gold:
 			var pulse: float = 0.45 + 0.35 * sin(_anim_time * 4.2)
-			var aura_r := r.grow(2.5)
 			UiThemeV2.draw_rounded_box(
-				self,
-				aura_r,
-				Color(1.0, 0.85, 0.25, 0.22 * pulse),
-				Color(1.0, 0.80, 0.18, 0.85 * pulse),
-				15.0,
-				2.5
+				self, r.grow(2.6),
+				Color(1.0, 0.85, 0.25, 0.20 * pulse),
+				Color(1.0, 0.80, 0.18, 0.88 * pulse),
+				15.0, 2.5
 			)
 		elif is_selected:
 			var sp: float = 0.72 + 0.28 * sin(_anim_time * 6.0)
-			var sel_r := r.grow(3.0)
 			UiThemeV2.draw_rounded_box(
-				self,
-				sel_r,
-				Color(1.0, 0.94, 0.65, 0.20 * sp),
-				Color(1.0, 0.76, 0.16, 0.95 * sp),
-				15.0,
-				3.0
+				self, r.grow(3.0),
+				Color(1.0, 0.94, 0.65, 0.22 * sp),
+				Color(1.0, 0.76, 0.16, 0.96 * sp),
+				15.0, 3.0
 			)
 		elif highlight_star_target:
 			var tp: float = 0.60 + 0.40 * sin(_anim_time * 5.2)
-			var st_r := r.grow(2.0)
 			UiThemeV2.draw_rounded_box(
-				self,
-				st_r,
+				self, r.grow(2.2),
 				Color(1.0, 0.92, 0.45, 0.16 * tp),
 				Color(1.0, 0.82, 0.22, 0.88 * tp),
-				14.0,
-				2.4
+				14.0, 2.4
 			)
 
-	# 2. Unified shape body (cells + connectors between adjacent cells)
-	for c: Vector2i in occupied_offsets:
-		var r := Rect2(
-			Vector2(float(c.x) * cell_px + pad, float(c.y) * cell_px + pad),
-			Vector2(cell_px - pad * 2.0, cell_px - pad * 2.0)
-		)
-		var bw: float = 3.0 if is_fusion else 2.2
-		UiThemeV2.draw_rounded_box(self, r, bg_col, border_col, 13.0, bw)
-
-	# Fill seams between orthogonally adjacent cells inside this tile so 1x2 / L3 look unified
-	for c: Vector2i in occupied_offsets:
-		if occupied_offsets.has(c + Vector2i(1, 0)):
-			var bridge_h := Rect2(
-				Vector2(float(c.x + 1) * cell_px - pad - 4.0, float(c.y) * cell_px + pad + 3.0),
-				Vector2((pad + 4.0) * 2.0, cell_px - pad * 2.0 - 6.0)
-			)
-			draw_rect(bridge_h, bg_col, true)
-		if occupied_offsets.has(c + Vector2i(0, 1)):
-			var bridge_v := Rect2(
-				Vector2(float(c.x) * cell_px + pad + 3.0, float(c.y + 1) * cell_px - pad - 4.0),
-				Vector2(cell_px - pad * 2.0 - 6.0, (pad + 4.0) * 2.0)
-			)
-			draw_rect(bridge_v, bg_col, true)
-
-	# Inner legendary gilded frame accent
-	if is_fusion:
-		for c: Vector2i in occupied_offsets:
-			var inner_r := Rect2(
-				Vector2(float(c.x) * cell_px + pad + 3.5, float(c.y) * cell_px + pad + 3.5),
-				Vector2(cell_px - (pad + 3.5) * 2.0, cell_px - (pad + 3.5) * 2.0)
-			)
-			UiThemeV2.draw_rounded_box(
-				self,
-				inner_r,
-				Color(1.0, 0.94, 0.65, 0.18),
-				UiThemeV2.RARITY_LEGEND_GLOW,
-				10.0,
-				1.5
-			)
-
-	# Archetype subtle corner tint band at top of first cell
-	var top_cell: Vector2i = occupied_offsets[0]
-	var strip_rect := Rect2(
-		Vector2(float(top_cell.x) * cell_px + pad + 8.0, float(top_cell.y) * cell_px + pad + 2.5),
-		Vector2(cell_px - (pad + 8.0) * 2.0, 4.0)
-	)
-	draw_rect(strip_rect, Color(arch_col.r, arch_col.g, arch_col.b, 0.72), true)
+	# 2. Seamless Unified Shape Body (zero pinched notches or middle split seams!)
+	var bw: float = 3.0 if is_fusion else 2.2
+	if is_single_rect:
+		var ur: Rect2 = shape_rects[0]
+		# 3D bottom lip for tactile wooden/clay piece feel
+		var lip_r := Rect2(ur.position + Vector2(0.0, 2.5), ur.size)
+		UiThemeV2.draw_rounded_box(self, lip_r, border_col.darkened(0.22), Color(0, 0, 0, 0), 13.0, 0.0)
+		# Main unified body
+		UiThemeV2.draw_rounded_box(self, ur, bg_col, border_col, 13.0, bw)
+		# Subtle top creamy highlight stripe for depth
+		var hi_r := Rect2(Vector2(ur.position.x + 8.0, ur.position.y + 3.0), Vector2(ur.size.x - 16.0, 4.5))
+		UiThemeV2.draw_rounded_box(self, hi_r, Color(1.0, 1.0, 1.0, 0.55), Color(0, 0, 0, 0), 3.0, 0.0)
+		# Unified inner legendary gilded frame (one continuous rectangle — zero center split line!)
+		if is_fusion:
+			var inner_u := ur.grow(-4.0)
+			UiThemeV2.draw_rounded_box(self, inner_u, Color(1.0, 0.94, 0.65, 0.16), UiThemeV2.RARITY_LEGEND_GLOW, 9.5, 1.6)
+		# Full-width top archetype accent bar
+		var bar_w: float = maxf(18.0, ur.size.x - 24.0)
+		var strip_r := Rect2(Vector2(ur.position.x + 12.0, ur.position.y + 2.2), Vector2(bar_w, 3.6))
+		UiThemeV2.draw_rounded_box(self, strip_r, Color(arch_col.r, arch_col.g, arch_col.b, 0.68), Color(0, 0, 0, 0), 2.0, 0.0)
+	else:
+		# L-shape: draw outer borders first, then unified interior fills so zero internal seam line appears!
+		for r_b: Rect2 in shape_rects:
+			var lip_l := Rect2(r_b.position + Vector2(0.0, 2.5), r_b.size)
+			UiThemeV2.draw_rounded_box(self, lip_l, border_col.darkened(0.22), Color(0, 0, 0, 0), 13.0, 0.0)
+		for r_o: Rect2 in shape_rects:
+			UiThemeV2.draw_rounded_box(self, r_o, border_col, border_col, 13.0, bw)
+		for r_i: Rect2 in shape_rects:
+			UiThemeV2.draw_rounded_box(self, r_i.grow(-bw), bg_col, Color(0, 0, 0, 0), 10.5, 0.0)
+		if is_fusion:
+			for r_g: Rect2 in shape_rects:
+				UiThemeV2.draw_rounded_box(self, r_g.grow(-5.5), Color(1.0, 0.94, 0.65, 0.16), Color(0, 0, 0, 0), 8.5, 0.0)
 
 	# 3. Dish art (Single sprite OR Legendary Dual-Sprite Overlay!)
 	_draw_dish_artwork(visual_center, is_fusion)
@@ -319,25 +364,23 @@ func _draw() -> void:
 	if battle_active:
 		_draw_cooldown_overlay(visual_center, pad)
 
-	# 5. Fire flash / Stamina stall crimson pulse
+	# 5. Fire flash / Stamina stall crimson pulse (unified across shape_rects!)
 	if _fire_pop > 0.0:
 		var flash_col: Color = Color(1.0, 0.92, 0.45, _fire_pop * 0.55) if _fire_crit else Color(1.0, 0.98, 0.86, _fire_pop * 0.42)
-		for c: Vector2i in occupied_offsets:
-			var r := Rect2(
-				Vector2(float(c.x) * cell_px + pad, float(c.y) * cell_px + pad),
-				Vector2(cell_px - pad * 2.0, cell_px - pad * 2.0)
-			)
-			UiThemeV2.draw_rounded_box(self, r, flash_col, UiThemeV2.COL_CRIT_GOLD, 13.0, 3.0)
+		for r_f: Rect2 in shape_rects:
+			UiThemeV2.draw_rounded_box(self, r_f, flash_col, UiThemeV2.COL_CRIT_GOLD, 13.0, 3.0)
 
 	if _stall_flash > 0.0:
 		var stall_col := Color(0.92, 0.18, 0.16, 0.30 * _stall_flash)
 		var stall_rim := Color(0.92, 0.18, 0.16, 0.95 * _stall_flash)
-		for c: Vector2i in occupied_offsets:
-			var r := Rect2(
-				Vector2(float(c.x) * cell_px + pad, float(c.y) * cell_px + pad),
-				Vector2(cell_px - pad * 2.0, cell_px - pad * 2.0)
-			)
-			UiThemeV2.draw_rounded_box(self, r, stall_col, stall_rim, 13.0, 3.2)
+		for r_s: Rect2 in shape_rects:
+			UiThemeV2.draw_rounded_box(self, r_s, stall_col, stall_rim, 13.0, 3.2)
+
+	# 5b. Boss Frost Overlay when frozen by Boss skill (picky_chill)
+	if frost_ratio > 0.01:
+		for r_fr: Rect2 in shape_rects:
+			UiThemeV2.draw_rounded_box(self, r_fr, Color(0.42, 0.84, 1.0, 0.34), Color(0.28, 0.72, 0.96, 0.95), 13.0, 3.0)
+		UiThemeV2.draw_status_icon(self, "chill", visual_center - Vector2(0.0, 8.0), 11.0)
 
 	# 6. Legendary sparkles + Fusion badge + Star level badge + Short Name
 	if is_fusion:
@@ -361,17 +404,17 @@ func _draw() -> void:
 
 func _draw_dish_artwork(center: Vector2, is_fusion: bool) -> void:
 	var min_dim: float = cell_px
+	var is_wide: bool = (grid_span.x >= 2 or grid_span.y >= 2)
 	if is_fusion and _tex_primary != null and _tex_secondary == null:
-		# Bespoke hand-painted legendary fusion sprite + radiant golden aura
-		var halo_r: float = min_dim * (0.48 if (grid_span.x >= 2 or grid_span.y >= 2) else 0.42)
-		draw_circle(center - Vector2(0.0, 2.0), halo_r, Color(1.0, 0.89, 0.44, 0.34))
-		draw_circle(center - Vector2(0.0, 2.0), halo_r * 0.72, Color(1.0, 0.97, 0.82, 0.48))
+		var halo_r: float = min_dim * (0.56 if is_wide else 0.44)
+		draw_circle(center - Vector2(0.0, 2.0), halo_r, Color(1.0, 0.89, 0.44, 0.36))
+		draw_circle(center - Vector2(0.0, 2.0), halo_r * 0.72, Color(1.0, 0.97, 0.82, 0.50))
 
-		var scale_factor: float = 0.82
+		var scale_factor: float = 0.84
 		if dish_def.shape_kind == V2Types.ShapeKind.L_3:
-			scale_factor = 0.96
-		elif grid_span.x >= 2 or grid_span.y >= 2:
-			scale_factor = 0.92
+			scale_factor = 1.02
+		elif is_wide:
+			scale_factor = 0.98
 		var icon_sz: float = min_dim * scale_factor
 		var rect := Rect2(center - Vector2(icon_sz, icon_sz) * 0.5 - Vector2(0.0, 3.0), Vector2(icon_sz, icon_sz))
 		draw_texture_rect(_tex_primary, rect, false, Color.WHITE)
@@ -379,7 +422,6 @@ func _draw_dish_artwork(center: Vector2, is_fusion: bool) -> void:
 		var sp_r: float = 6.5 + 1.8 * sin(_anim_time * 5.2)
 		UiThemeV2.draw_sparkle(self, rect.position + Vector2(rect.size.x * 0.88, rect.size.y * 0.16), sp_r, Color(1.0, 0.96, 0.65, 0.95))
 	elif is_fusion and _tex_primary != null and _tex_secondary != null:
-		# Fallback dual-sprite composition if bespoke texture is unavailable
 		var halo_r: float = min_dim * 0.44
 		draw_circle(center, halo_r, Color(1.0, 0.89, 0.46, 0.38))
 		draw_circle(center, halo_r * 0.72, Color(1.0, 0.97, 0.82, 0.50))
@@ -399,33 +441,30 @@ func _draw_dish_artwork(center: Vector2, is_fusion: bool) -> void:
 		var sp_r: float = 8.0 + 2.0 * sin(_anim_time * 5.2)
 		UiThemeV2.draw_sparkle(self, center, sp_r, Color(1.0, 0.96, 0.65, 0.95))
 	elif _tex_primary != null:
-		var scale_factor: float = 0.74
-		if grid_span.x >= 2 or grid_span.y >= 2:
-			scale_factor = 0.88
+		if is_wide:
+			draw_circle(center - Vector2(0.0, 2.0), min_dim * 0.44, Color(1.0, 0.96, 0.88, 0.46))
+		var scale_factor: float = 0.78
+		if is_wide:
+			scale_factor = 0.96
 		var icon_sz: float = min_dim * scale_factor
 		var rect := Rect2(center - Vector2(icon_sz, icon_sz) * 0.5 - Vector2(0.0, 4.0), Vector2(icon_sz, icon_sz))
 		draw_texture_rect(_tex_primary, rect, false, Color.WHITE)
 
 
 func _draw_cooldown_overlay(center: Vector2, pad: float) -> void:
-	# Water-wave rising charge fill + subtle top highlight wave line
+	# Seamless water-wave rising charge fill across unified shape rects
 	var ratio: float = clampf(cooldown_ratio, 0.0, 1.0)
 	var arch_col: Color = UiThemeV2.get_archetype_color(dish_def.archetype)
 	var fill_col := Color(arch_col.r, arch_col.g, arch_col.b, 0.27)
 	var wave_line_col := Color(1.0, 0.98, 0.88, 0.90)
 
-	for c: Vector2i in occupied_offsets:
-		var inner := Rect2(
-			Vector2(float(c.x) * cell_px + pad + 2.0, float(c.y) * cell_px + pad + 2.0),
-			Vector2(cell_px - (pad + 2.0) * 2.0, cell_px - (pad + 2.0) * 2.0)
-		)
+	for inner: Rect2 in _get_shape_rects(pad + 2.0):
 		var h: float = inner.size.y * ratio
 		if h > 1.0:
 			var y_top: float = inner.end.y - h
 			draw_rect(Rect2(Vector2(inner.position.x, y_top), Vector2(inner.size.x, h)), fill_col, true)
-			# Soft sinusoidal wave crest
 			var pts := PackedVector2Array()
-			var segs: int = 8
+			var segs: int = 10
 			for s: int in range(segs + 1):
 				var t: float = float(s) / float(segs)
 				var wx: float = inner.position.x + inner.size.x * t
@@ -477,16 +516,37 @@ func _draw_legendary_decorations(center: Vector2) -> void:
 
 
 func _draw_star_level_badge() -> void:
-	var star_lv: int = instance.star if instance != null else 1
+	var star_lv: int = clampi(instance.star if instance != null else 1, 1, V2Types.MAX_STAR)
 	var anchor_cell: Vector2i = occupied_offsets[0]
 	for c: Vector2i in occupied_offsets:
 		if c.y < anchor_cell.y or (c.y == anchor_cell.y and c.x < anchor_cell.x):
 			anchor_cell = c
-	var base_x: float = float(anchor_cell.x) * cell_px + 12.0
-	var base_y: float = float(anchor_cell.y) * cell_px + 13.0
+	var step_x: float = 11.5
+	var pill_w: float = 10.0 + float(star_lv) * step_x
+	var pill_h: float = 17.5
+	var px: float = float(anchor_cell.x) * cell_px + 5.0
+	var py: float = float(anchor_cell.y) * cell_px + 5.0
+	var pill_r := Rect2(Vector2(px, py), Vector2(pill_w, pill_h))
+
+	# Distinct tiered pill backing so upgrade stars NEVER confuse with edge synergy stars!
+	var pill_bg: Color = Color(0.36, 0.24, 0.16, 0.90) # 1-star warm cocoa
+	var pill_rim: Color = Color(0.86, 0.72, 0.52, 0.95)
+	var star_col: Color = Color(1.0, 0.88, 0.45, 1.0)
+	if star_lv == 2:
+		pill_bg = Color(0.76, 0.42, 0.08, 0.96) # 2-star gleaming amber gold
+		pill_rim = Color(1.0, 0.90, 0.42, 1.0)
+		star_col = Color(1.0, 0.95, 0.58, 1.0)
+	elif star_lv >= 3:
+		pill_bg = Color(0.62, 0.16, 0.42, 0.96) # 3-star royal magenta-gold crown
+		pill_rim = UiThemeV2.COL_CRIT_GOLD
+		star_col = UiThemeV2.COL_CRIT_GOLD
+
+	UiThemeV2.draw_rounded_box(self, pill_r, pill_bg, pill_rim, 8.5, 1.5)
+	var start_x: float = pill_r.position.x + 10.5
+	var cy: float = pill_r.position.y + pill_h * 0.5
 	for i: int in range(star_lv):
-		var sc := Vector2(base_x + float(i) * 11.5, base_y)
-		UiThemeV2.draw_star(self, sc, 5.5, UiThemeV2.COL_CRIT_GOLD, UiThemeV2.COCOA_DARK, true, 1.3)
+		var sc := Vector2(start_x + float(i) * step_x, cy)
+		UiThemeV2.draw_star(self, sc, 5.2, star_col, UiThemeV2.COCOA_DARK, true, 1.0)
 
 
 func _draw_name_pill() -> void:
@@ -498,21 +558,24 @@ func _draw_name_pill() -> void:
 	var span_cols: int = 1
 	if occupied_offsets.has(bottom_cell + Vector2i(1, 0)):
 		span_cols = 2
-	var pill_w: float = float(span_cols) * cell_px - 12.0
+	var label_txt: String = dish_def.display_name
+	var f_size: int = 11
+	var margin_x: float = 6.0
+	if span_cols == 1:
+		if label_txt.length() >= 7:
+			f_size = 8
+			margin_x = 2.0
+		elif label_txt.length() == 6:
+			f_size = 9
+			margin_x = 3.0
+	var pill_w: float = float(span_cols) * cell_px - margin_x * 2.0
 	var pill_h: float = 17.0
-	var pill_x: float = float(bottom_cell.x) * cell_px + 6.0
+	var pill_x: float = float(bottom_cell.x) * cell_px + margin_x
 	var pill_y: float = float(bottom_cell.y + 1) * cell_px - pill_h - 4.5
 	var pill_rect := Rect2(Vector2(pill_x, pill_y), Vector2(pill_w, pill_h))
 	var pill_bg: Color = Color(0.294, 0.180, 0.125, 0.84) if not dish_def.is_fusion else Color(0.420, 0.235, 0.075, 0.90)
 	UiThemeV2.draw_rounded_box(self, pill_rect, pill_bg, Color(1.0, 0.93, 0.78, 0.55), 7.0, 1.0)
 
-	var label_txt: String = dish_def.display_name
-	var f_size: int = 11
-	if span_cols == 1:
-		if label_txt.length() >= 7:
-			f_size = 9
-		elif label_txt.length() == 6:
-			f_size = 10
 	var f_bold: Font = UiThemeV2.get_font_bold()
 	draw_string(
 		f_bold,
