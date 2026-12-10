@@ -52,53 +52,137 @@ const COL_STATUS_LUCK: Color = Color(0.247, 0.702, 0.408, 1.0)
 const COL_STATUS_CHILL: Color = Color(0.282, 0.694, 0.859, 1.0)
 const COL_STATUS_GOLD: Color = Color(0.890, 0.635, 0.102, 1.0)
 
-static var _font_regular: SystemFont = null
-static var _font_bold: SystemFont = null
+const FONT_BODY_REG_PATH: String = "res://assets/fonts/SimmerBody-Medium.otf"
+const FONT_BODY_BOLD_PATH: String = "res://assets/fonts/SimmerBody-Bold.otf"
+const FONT_DISPLAY_PATH: String = "res://assets/fonts/SimmerDisplay-Heavy.ttf"
+
+const TEX_PAPER_PATH: String = "res://assets/textures/tex_paper_grain.png"
+const TEX_WOOD_PATH: String = "res://assets/textures/tex_wood_grain.png"
+const TEX_GINGHAM_PATH: String = "res://assets/textures/tex_gingham_cloth.png"
+const TEX_VIGNETTE_PATH: String = "res://assets/textures/tex_warm_vignette.png"
+const SHADER_FOIL_CARD_PATH: String = "res://assets/shaders/foil_card_2d.gdshader"
+
+static var _font_regular: Font = null
+static var _font_bold: Font = null
+static var _font_display: Font = null
+static var _sys_fallback_reg: SystemFont = null
+static var _sys_fallback_bold: SystemFont = null
 static var _app_theme: Theme = null
 static var _tex_cache: Dictionary = {} # String -> Texture2D
 static var _rounded_box_cache: Dictionary = {} # String -> StyleBoxFlat
+static var _foil_shader: Shader = null
+
+
+static func _make_system_fallback(weight: int) -> SystemFont:
+	var f := SystemFont.new()
+	f.font_names = PackedStringArray([
+		"Noto Sans CJK SC",
+		"Noto Sans SC",
+		"MiSans",
+		"HarmonyOS Sans SC",
+		"PingFang SC",
+		"Microsoft YaHei UI",
+		"Microsoft YaHei",
+		"Droid Sans Fallback",
+		"SimHei",
+	])
+	f.font_weight = weight
+	f.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+	f.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_AUTO
+	return f
+
+
+static func _load_embedded_font(path: String, fallback_list: Array[Font]) -> Font:
+	if ResourceLoader.exists(path):
+		var res: Resource = ResourceLoader.load(path)
+		var ff: FontFile = res as FontFile
+		if ff != null:
+			var fv := FontVariation.new()
+			fv.base_font = ff
+			fv.fallbacks = fallback_list
+			return fv
+	return fallback_list[0] if not fallback_list.is_empty() else _make_system_fallback(500)
 
 
 static func get_font_regular() -> Font:
 	if _font_regular == null:
-		var f := SystemFont.new()
-		f.font_names = PackedStringArray([
-			"Noto Sans CJK SC",
-			"Noto Sans SC",
-			"MiSans",
-			"HarmonyOS Sans SC",
-			"PingFang SC",
-			"Microsoft YaHei UI",
-			"Microsoft YaHei",
-			"Droid Sans Fallback",
-			"SimHei",
-		])
-		f.font_weight = 500
-		f.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
-		f.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_AUTO
-		_font_regular = f
+		if _sys_fallback_reg == null:
+			_sys_fallback_reg = _make_system_fallback(500)
+		var fbs: Array[Font] = [_sys_fallback_reg]
+		_font_regular = _load_embedded_font(FONT_BODY_REG_PATH, fbs)
 	return _font_regular
 
 
 static func get_font_bold() -> Font:
 	if _font_bold == null:
-		var f := SystemFont.new()
-		f.font_names = PackedStringArray([
-			"Noto Sans CJK SC",
-			"Noto Sans SC",
-			"MiSans",
-			"HarmonyOS Sans SC",
-			"PingFang SC",
-			"Microsoft YaHei UI",
-			"Microsoft YaHei",
-			"Droid Sans Fallback",
-			"SimHei",
-		])
-		f.font_weight = 700
-		f.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
-		f.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_AUTO
-		_font_bold = f
+		if _sys_fallback_bold == null:
+			_sys_fallback_bold = _make_system_fallback(700)
+		var fbs: Array[Font] = [_sys_fallback_bold]
+		_font_bold = _load_embedded_font(FONT_BODY_BOLD_PATH, fbs)
 	return _font_bold
+
+
+static func get_font_display() -> Font:
+	if _font_display == null:
+		var bold_f: Font = get_font_bold()
+		if _sys_fallback_bold == null:
+			_sys_fallback_bold = _make_system_fallback(800)
+		var fbs: Array[Font] = [bold_f, _sys_fallback_bold]
+		_font_display = _load_embedded_font(FONT_DISPLAY_PATH, fbs)
+	return _font_display
+
+
+static func load_foil_shader() -> Shader:
+	if _foil_shader == null and ResourceLoader.exists(SHADER_FOIL_CARD_PATH):
+		var res: Resource = ResourceLoader.load(SHADER_FOIL_CARD_PATH)
+		_foil_shader = res as Shader
+	return _foil_shader
+
+
+static func create_foil_material(strength: float = 0.72, tint: Color = Color(1.0, 0.87, 0.42, 1.0), time_offset: float = 0.0) -> ShaderMaterial:
+	var sh: Shader = load_foil_shader()
+	if sh == null:
+		return null
+	var mat := ShaderMaterial.new()
+	mat.shader = sh
+	mat.set_shader_parameter("foil_strength", clampf(strength, 0.0, 1.0))
+	mat.set_shader_parameter("foil_tint", tint)
+	mat.set_shader_parameter("time_offset", time_offset)
+	return mat
+
+
+static func draw_tiled_texture(
+	canvas: CanvasItem,
+	rect: Rect2,
+	tex_path: String,
+	tint: Color = Color(1.0, 1.0, 1.0, 1.0)
+) -> void:
+	if rect.size.x <= 1.0 or rect.size.y <= 1.0 or tint.a <= 0.004:
+		return
+	var tex: Texture2D = load_texture_cached(tex_path)
+	if tex == null:
+		return
+	var tw: float = maxf(16.0, float(tex.get_width()))
+	var th: float = maxf(16.0, float(tex.get_height()))
+	var y: float = rect.position.y
+	var end_x: float = rect.end.x
+	var end_y: float = rect.end.y
+	while y < end_y - 0.5:
+		var sh: float = minf(th, end_y - y)
+		var x: float = rect.position.x
+		while x < end_x - 0.5:
+			var sw: float = minf(tw, end_x - x)
+			canvas.draw_texture_rect_region(tex, Rect2(Vector2(x, y), Vector2(sw, sh)), Rect2(Vector2.ZERO, Vector2(sw, sh)), tint)
+			x += tw
+		y += th
+
+
+static func draw_vignette_overlay(canvas: CanvasItem, rect: Rect2, alpha: float = 0.55) -> void:
+	if alpha <= 0.005:
+		return
+	var tex: Texture2D = load_texture_cached(TEX_VIGNETTE_PATH)
+	if tex != null:
+		canvas.draw_texture_rect(tex, rect, false, Color(1.0, 1.0, 1.0, clampf(alpha, 0.0, 1.0)))
 
 
 static func get_theme() -> Theme:
@@ -393,6 +477,14 @@ static func draw_rounded_box(
 		sb.set_corner_radius_all(r_i)
 		_rounded_box_cache[key] = sb
 	canvas.draw_style_box(sb, rect)
+	# Subtle cold-press watercolor paper tooth for medium/large parchment & cream cards
+	if border_w >= 1.0 and fill_col.a >= 0.88 and rect.size.x >= 100.0 and rect.size.y >= 68.0:
+		var luma: float = fill_col.r * 0.299 + fill_col.g * 0.587 + fill_col.b * 0.114
+		if luma >= 0.78:
+			var inset: float = clampf(radius * 0.45, 4.0, 14.0)
+			var inner_r := Rect2(rect.position + Vector2(inset, inset), rect.size - Vector2(inset * 2.0, inset * 2.0))
+			if inner_r.size.x > 12.0 and inner_r.size.y > 12.0:
+				draw_tiled_texture(canvas, inner_r, TEX_PAPER_PATH, Color(1.0, 1.0, 1.0, 0.52))
 
 
 static func draw_star(

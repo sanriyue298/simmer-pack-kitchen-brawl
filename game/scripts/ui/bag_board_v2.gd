@@ -13,6 +13,7 @@ signal instant_fuse_requested(link_index: int)
 signal pouch_place_requested(pos: Vector2i, rotation: int)
 signal pouch_rotate_requested()
 signal pouch_auto_place_requested()
+signal board_undo_requested()
 signal lobby_requested()
 
 var run_state: RunStateV2 = null
@@ -70,6 +71,7 @@ var _btn_store: Button = null
 var _btn_inspect: Button = null
 var _btn_fuse: Button = null
 var _btn_auto_pouch: Button = null
+var _btn_undo: Button = null
 var _btn_guide: Button = null
 var _btn_chef: Button = null
 
@@ -103,6 +105,14 @@ func _build_buttons() -> void:
 	_btn_guide.pressed.connect(func() -> void: board_guide_requested.emit())
 	UiThemeV2.style_action_button(_btn_guide, UiThemeV2.CREAM_CARD, UiThemeV2.CREAM_WARM, UiThemeV2.COCOA_DARK)
 	add_child(_btn_guide)
+
+	_btn_undo = Button.new()
+	_btn_undo.text = "撤销"
+	_btn_undo.focus_mode = Control.FOCUS_NONE
+	_btn_undo.z_index = 8
+	_btn_undo.add_theme_font_size_override("font_size", 13)
+	_btn_undo.pressed.connect(func() -> void: board_undo_requested.emit())
+	add_child(_btn_undo)
 
 	_btn_chef = Button.new()
 	_btn_chef.text = "< 回大厅"
@@ -363,6 +373,13 @@ func set_tile_drag_dim(uid: int, dimmed: bool) -> void:
 		var t: DishTileV2 = _tile_by_uid[uid] as DishTileV2
 		if t != null:
 			t.modulate = Color(1.0, 1.0, 1.0, 0.28) if dimmed else Color.WHITE
+
+
+func play_tile_bounce(uid: int, strength: float = 1.0) -> void:
+	if _tile_by_uid.has(uid):
+		var t: DishTileV2 = _tile_by_uid[uid] as DishTileV2
+		if t != null:
+			t.play_drop_bounce(strength)
 
 
 func refresh_board() -> void:
@@ -738,6 +755,12 @@ func _refresh_buttons_visibility() -> void:
 		else:
 			UiThemeV2.style_action_button(_btn_fuse, Color(0.84, 0.78, 0.70, 0.9), Color(0.84, 0.78, 0.70, 0.9), UiThemeV2.COCOA_SOFT)
 
+	if _btn_undo != null:
+		var can_undo: bool = (not battle_active and not in_pouch and run_state != null and run_state.can_undo_board())
+		_btn_undo.visible = can_undo
+		if can_undo:
+			UiThemeV2.style_action_button(_btn_undo, Color(0.95, 0.89, 0.79, 1.0), UiThemeV2.CREAM_BG, UiThemeV2.COCOA_DARK)
+
 	_layout_bottom_action_buttons()
 
 
@@ -753,8 +776,9 @@ func _layout_bottom_action_buttons() -> void:
 		[_btn_auto_pouch, 84.0],
 		[_btn_fuse, 74.0],
 		[_btn_rotate, 68.0],
-		[_btn_store, 60.0],
-		[_btn_inspect, 52.0],
+		[_btn_store, 56.0],
+		[_btn_inspect, 50.0],
+		[_btn_undo, 52.0],
 	]
 	for sp: Array in specs:
 		var btn: Button = sp[0] as Button
@@ -886,8 +910,10 @@ func _draw() -> void:
 	var tray_outer := Rect2(board_origin - Vector2(9.0, 9.0), Vector2(grid_w + 18.0, grid_h + 18.0))
 	UiThemeV2.draw_rounded_box(self, Rect2(tray_outer.position + Vector2(0.0, 5.0), tray_outer.size), Color(0.24, 0.14, 0.08, 0.22), Color(0, 0, 0, 0), 18.0, 0.0)
 	UiThemeV2.draw_rounded_box(self, tray_outer, UiThemeV2.WOOD_LIGHT, UiThemeV2.COCOA_DARK, 18.0, 2.8)
+	UiThemeV2.draw_tiled_texture(self, tray_outer.grow(-6.0), UiThemeV2.TEX_WOOD_PATH, Color(1.0, 1.0, 1.0, 0.60))
 	var tray_inner := Rect2(board_origin - Vector2(3.5, 3.5), Vector2(grid_w + 7.0, grid_h + 7.0))
 	UiThemeV2.draw_rounded_box(self, tray_inner, Color(0.845, 0.720, 0.560, 0.94), Color(0.58, 0.40, 0.24, 0.65), 12.0, 1.4)
+	UiThemeV2.draw_tiled_texture(self, tray_inner.grow(-4.0), UiThemeV2.TEX_WOOD_PATH, Color(1.0, 1.0, 1.0, 0.50))
 
 	# 3. 6x5 Grid Cells (soft recessed wood pockets for locked cells, warm tactile slots for unlocked!)
 	for y: int in range(V2Types.GRID_ROWS):

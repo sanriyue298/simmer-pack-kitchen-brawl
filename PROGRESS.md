@@ -1,6 +1,6 @@
 # 咕嘟便当 2.0：厨王背包乱斗（Simmer Pack: Kitchen Brawl）— 研发进度与分阶段计划
 
-**最后更新**：2026-12-06 · **线上基准**：TapTap `v1.0.0 (100)` → 当前交付 `v1.1.0 (110)` · **工作区根目录**：`D:\2 GAME` · **规范总纲**：`GEMINI.md` · **核心策划**：`docs/GDD_V2.md`
+**最后更新**：2026-12-11 · **线上基准**：TapTap `v1.0.0 (100)` → `v1.1.0 (110)` → 当前研发 **`v1.2.0`（Phase 1 视觉与手感换骨完成）** · **工作区根目录**：`D:\2 GAME` · **规范总纲**：`GEMINI.md` · **核心策划**：`docs/GDD_V2.md`
 
 ---
 
@@ -141,6 +141,27 @@
   - **实机渲染截屏巡检**：通过 `--v110-capture` 在 OpenGL Compatibility 下抓取 5 张核心新界面（大厅米其林选星、更新黑板报、料理实时详情、厨房奇遇 3 选 1、战斗必杀就绪态），修复并复检确认 0 重叠、0 截断；
   - **正式签名包**：[SimmerPack_v1.1.0_release.apk](file:///D:/2%20GAME/build/android/SimmerPack_v1.1.0_release.apk)（`v1.1.0 / versionCode = 110`，`apksigner verify` 通过 Scheme v2 + v3）。
 
+### ✅ v1.2.0（2.0 大更新 Phase 1）：视觉材质、绘本字体、物理手感与战斗演出全面升格
+- **前置安全基线**：归档 `v1.1.1` 15 项回归修复、防套利与空闲重绘节流补丁（commit `5905883`，195 / 195 全绿）。
+- **内嵌 SIL OFL 1.1 开源绘本字体 + 子集化管线**（[build_fonts_v120.py](file:///D:/2%20GAME/tools/build_fonts_v120.py)、[FONT_LICENSE.md](file:///D:/2%20GAME/game/assets/fonts/FONT_LICENSE.md)、[ui_theme_v2.gd](file:///D:/2%20GAME/game/scripts/ui/ui_theme_v2.gd)）：
+  - 提取游戏全脚本字符 + GB2312 一级常用 3,755 汉字，子集化生成 `SimmerBody-Medium.otf`（791.2 KB）、`SimmerBody-Bold.otf`（799.6 KB）与 `SimmerDisplay-Heavy.ttf`（578.5 KB，思源宋体 Heavy 展示字），总增量 **2.12 MB**；
+  - 全局接入 `FontVariation` + Android 系统字体回退链，彻底告别办公系统字体感与跨机型缺字方块。
+- **4 张 CC0 无缝微纹理材质体系**（[build_textures_v120.py](file:///D:/2%20GAME/tools/build_textures_v120.py)、[TEXTURE_LICENSE.md](file:///D:/2%20GAME/game/assets/textures/TEXTURE_LICENSE.md)）：
+  - 程序化生成 `tex_paper_grain.png`（水彩纸纹）、`tex_wood_grain.png`（暖木年轮）、`tex_gingham_cloth.png`（暖杏格子布）与 `tex_warm_vignette.png`（柔暖暗角），合计仅 **99.8 KB**；
+  - 接入 `ui_theme_v2.gd`、`bag_board_v2.gd`、`shop_bar_v2.gd`、`lobby_view_v2.gd` 与 `kitchen_arena_view.gd`，为卡片、便当盘、商店柜台与舞台提供绘本纸张/木质/织布触感。
+- **2D 箔金流光 Shader + 二阶弹簧动力学手感**（[foil_card_2d.gdshader](file:///D:/2%20GAME/game/assets/shaders/foil_card_2d.gdshader)、[spring_dynamics_v2.gd](file:///D:/2%20GAME/game/scripts/ui/spring_dynamics_v2.gd)、[dish_tile_v2.gd](file:///D:/2%20GAME/game/scripts/ui/dish_tile_v2.gd)、[shop_bar_v2.gd](file:///D:/2%20GAME/game/scripts/ui/shop_bar_v2.gd)、[main.gd](file:///D:/2%20GAME/game/scripts/ui/main.gd)）：
+  - 兼容 `gl_compatibility`（OpenGL ES 3.0）的 2D 箔金扫光与伪 3D 微倾 Shader，自动覆盖传说融合料理、2★/3★ 闪金卡及金色融合高亮菜品；商店半价/2★ 卡同步加入斜向金光扫过；
+  - 引入 t3ssel8r 二阶弹簧求解器（`SpringDynamicsV2`），驱动浮动拖拽速度微倾、箔金反光联动、以及落格/互换/升星/旋转/开火的 Q 弹挤压回弹。
+- **备战期单回合摆盘「撤销（Undo）」**（[run_state_v2.gd](file:///D:/2%20GAME/game/scripts/core/run_state_v2.gd)、[bag_board_v2.gd](file:///D:/2%20GAME/game/scripts/ui/bag_board_v2.gd)、[main.gd](file:///D:/2%20GAME/game/scripts/ui/main.gd)）：
+  - 支持最多 16 步纯摆盘撤销（棋盘底栏紧凑「撤销」按钮 + `Ctrl+Z` 快捷键），覆盖移动/旋转/互换/合成/收进与拿出备菜区；
+  - 任何商店购买、出售、刷新、拼袋、催熟、开战或读档操作均立即清空撤销栈，严格杜绝 SL 套利。
+- **大厅活力化与电影级战斗演出升级**（[lobby_view_v2.gd](file:///D:/2%20GAME/game/scripts/ui/lobby_view_v2.gd)、[kitchen_arena_view.gd](file:///D:/2%20GAME/game/scripts/ui/kitchen_arena_view.gd)）：
+  - 大厅新增轻摇吊灯暖光晕、上升面包热气粒子、暖杏格子布底纹、主厨轻呼吸待机与绘本大字主标题；
+  - 战斗舞台新增**纯视觉 Hitstop 顿帧（0.04s，零侵入 60Hz 纯逻辑仿真）+ 镜头微推**、**0.68s 主厨大招漫画速度线 Cut-in 横幅**、**三时段营业光照（1–3 关晨光早市 / 4–6 关午市蒸汽高峰 / 7 关+ 深夜米其林吊灯）**及**食客三段饱食情绪视觉反馈**（挑剔 `?` / 腮红金星 / 幸福爱心）。
+- **Phase 1 自动化验收结果**：
+  - `check_scripts_compile.gd`：**23 / 23 脚本 0 编译错**；
+  - `test_runner_v2.gd`：**226 / 226 项全绿（0 失败，0 脚本运行错）**；原有 90 局三主厨基准（`66.7%`，均时长 `10.0s`，局均融合 `5.10` 道）与米其林梯度（`0★ 66.7% → 1★ 63.3% → 3★ 43.3% → 5★ 23.3%`）100% 保持原值；新增 `[10/10]` 31 项断言覆盖内嵌字体、4 张微纹理、箔金 Shader、弹簧 180 帧无 NaN 收敛及摆盘撤销/防 SL 边界。
+
 ### 常用命令行验证与打包（PowerShell）
 ```powershell
 & "D:\first game\tools\godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path "D:\2 GAME\game" --import
@@ -151,4 +172,4 @@
 
 ---
 
-## 二、【项目状态】v1.1.0 (versionCode = 110) 全部开发、回归测试、视觉巡检与签名打包已完成，可直接上传 TapTap 覆盖更新 🎉
+## 二、【项目状态】2.0 大更新 Phase 1（v1.2.0 视觉质感、字体、手感与战斗演出）已全部完成并全绿归档，可直接开启 Phase 2（三大创新玩法 + 第 4 位辛香主厨）🚀

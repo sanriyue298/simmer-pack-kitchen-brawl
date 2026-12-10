@@ -368,9 +368,10 @@ func _draw() -> void:
 	if w < 10.0 or h < 10.0:
 		return
 
-	# Outer warm bakery wooden counter panel
+	# Outer warm bakery wooden counter panel with subtle gingham cloth accent
 	var panel_r := Rect2(Vector2(6.0, 2.0), Vector2(w - 12.0, h - 6.0))
 	UiThemeV2.draw_rounded_box(self, panel_r, Color(0.985, 0.935, 0.855, 0.98), UiThemeV2.WOOD_DARK, 18.0, 2.8)
+	UiThemeV2.draw_tiled_texture(self, panel_r.grow(-7.0), UiThemeV2.TEX_GINGHAM_PATH, Color(1.0, 1.0, 1.0, 0.36))
 
 	if run_state == null:
 		return
@@ -483,6 +484,24 @@ func _draw_shop_offers() -> void:
 		var band_r := Rect2(Vector2(r.position.x + 8.0, r.position.y + 3.0), Vector2(r.size.x - 16.0, 4.5))
 		UiThemeV2.draw_rounded_box(self, band_r, Color(band_col.r, band_col.g, band_col.b, 0.82), Color(0, 0, 0, 0), 2.5, 0.0)
 		UiThemeV2.draw_rounded_box(self, Rect2(Vector2(r.position.x + 12.0, r.position.y + 8.5), Vector2(r.size.x - 24.0, 3.0)), Color(1.0, 1.0, 1.0, 0.45), Color(0, 0, 0, 0), 2.0, 0.0)
+		# Animated diagonal warm-gold foil sheen on 50% OFF sale & 2-Star cards
+		if on_sale or offer_star >= 2:
+			var sweep_t: float = fmod(_anim_time * 0.55 + float(i) * 0.27, 1.6)
+			if sweep_t <= 1.0:
+				var sx0: float = lerpf(r.position.x - 18.0, r.end.x + 12.0, sweep_t)
+				var sx1: float = clampf(sx0 + 18.0, r.position.x + 4.0, r.end.x - 4.0)
+				var sx0_c: float = clampf(sx0, r.position.x + 4.0, r.end.x - 4.0)
+				var sx0_b: float = clampf(sx0 - 24.0, r.position.x + 4.0, r.end.x - 4.0)
+				var sx1_b: float = clampf(sx0 - 6.0, r.position.x + 4.0, r.end.x - 4.0)
+				if sx1 > sx0_c + 1.0 or sx1_b > sx0_b + 1.0:
+					var sheen_col: Color = Color(1.0, 0.94, 0.62, 0.28) if offer_star >= 2 else Color(1.0, 0.96, 0.86, 0.24)
+					var poly := PackedVector2Array([
+						Vector2(sx0_c, r.position.y + 6.0),
+						Vector2(sx1, r.position.y + 6.0),
+						Vector2(sx1_b, r.end.y - 6.0),
+						Vector2(sx0_b, r.end.y - 6.0),
+					])
+					draw_colored_polygon(poly, sheen_col)
 
 		# Responsive vertical layout inside offer card (adapts cleanly to notch/safe-area heights)
 		var price_h: float = 26.0

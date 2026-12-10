@@ -23,7 +23,7 @@ var is_selected: bool = false
 var highlight_star_target: bool = false
 var interactive: bool = true
 
-# Live animation timers
+# Live animation timers & spring physics
 var _anim_time: float = 0.0
 var _idle_redraw_accum: float = 0.0
 var _fire_pop: float = 0.0
@@ -32,6 +32,9 @@ var _stall_flash: float = 0.0
 var _stall_label_timer: float = 0.0
 var _tex_primary: Texture2D = null
 var _tex_secondary: Texture2D = null
+var _spring_scale: SpringDynamicsV2 = SpringDynamicsV2.new(6.8, 0.50, 1.35, 1.0, Vector2.ONE)
+var _foil_mat: ShaderMaterial = null
+var _drag_tilt: Vector2 = Vector2.ZERO
 
 
 func _ready() -> void:
@@ -92,6 +95,49 @@ func setup(
 			star_active_flags.append(false)
 
 	_load_textures()
+	_refresh_foil_material()
+	queue_redraw()
+
+
+func _refresh_foil_material() -> void:
+	if dish_def == null:
+		material = null
+		_foil_mat = null
+		return
+	var star_lv: int = instance.star if instance != null else 1
+	var is_leg: bool = (dish_def.is_fusion or dish_def.rarity == V2Types.Rarity.LEGENDARY)
+	var want_foil: bool = (is_leg or star_lv >= 2 or highlight_fusion_gold or _drag_tilt.length_squared() > 0.0004)
+	if not want_foil:
+		material = null
+		_foil_mat = null
+		return
+	var strength: float = 0.82 if is_leg else (0.58 if star_lv >= 3 else (0.44 if star_lv == 2 else (0.38 if highlight_fusion_gold else 0.22)))
+	var tint: Color = Color(1.0, 0.86, 0.36, 1.0) if (is_leg or star_lv >= 2) else Color(1.0, 0.92, 0.55, 1.0)
+	if _foil_mat == null:
+		var uid_seed: float = float((instance.uid * 37) % 628) * 0.01 if instance != null else 0.0
+		_foil_mat = UiThemeV2.create_foil_material(strength, tint, uid_seed)
+		material = _foil_mat
+	else:
+		_foil_mat.set_shader_parameter("foil_strength", strength)
+		_foil_mat.set_shader_parameter("foil_tint", tint)
+	if _foil_mat != null:
+		_foil_mat.set_shader_parameter("tilt_x", clampf(_drag_tilt.x, -1.0, 1.0))
+		_foil_mat.set_shader_parameter("tilt_y", clampf(_drag_tilt.y, -1.0, 1.0))
+
+
+func set_foil_tilt(tx: float, ty: float) -> void:
+	_drag_tilt = Vector2(clampf(tx, -1.0, 1.0), clampf(ty, -1.0, 1.0))
+	if _foil_mat == null and _drag_tilt.length_squared() > 0.0004:
+		_refresh_foil_material()
+	elif _foil_mat != null:
+		_foil_mat.set_shader_parameter("tilt_x", _drag_tilt.x)
+		_foil_mat.set_shader_parameter("tilt_y", _drag_tilt.y)
+
+
+func play_drop_bounce(strength: float = 1.0) -> void:
+	var s: float = clampf(strength, 0.3, 1.8)
+	_spring_scale.reset_v2(Vector2(1.0 + 0.11 * s, 1.0 - 0.10 * s))
+	_spring_scale.impulse_v2(Vector2(-2.2 * s, 2.4 * s))
 	queue_redraw()
 
 
@@ -142,6 +188,8 @@ func set_frost_ratio(ratio: float) -> void:
 func trigger_fire(is_crit: bool = false) -> void:
 	_fire_pop = 1.0
 	_fire_crit = is_crit
+	var k: float = 1.35 if is_crit else 0.85
+	_spring_scale.impulse_v2(Vector2(1.9 * k, -1.5 * k))
 	queue_redraw()
 
 
@@ -170,6 +218,11 @@ func _process(delta: float) -> void:
 	if _stall_label_timer > 0.0:
 		_stall_label_timer = maxf(0.0, _stall_label_timer - delta)
 		urgent_redraw = true
+	if not _spring_scale.is_settled_v2(Vector2.ONE, 0.002, 0.015):
+		_spring_scale.step_v2(delta, Vector2.ONE)
+		urgent_redraw = true
+	else:
+		_spring_scale.reset_v2(Vector2.ONE)
 
 	if urgent_redraw or battle_active:
 		queue_redraw()
@@ -284,13 +337,18 @@ func _draw() -> void:
 	var visual_center: Vector2 = _compute_visual_center()
 	var shake_x: float = sin(_stall_flash * 26.0) * 4.5 * _stall_flash
 	var pop_scale: float = 1.0 + sin(_fire_pop * PI) * (0.14 if _fire_crit else 0.09)
+	var sp_v: Vector2 = _spring_scale.value_v2
+	var total_scale := Vector2(
+		clampf(sp_v.x * pop_scale, 0.78, 1.28),
+		clampf(sp_v.y * pop_scale, 0.78, 1.28)
+	)
 	var draw_offset := Vector2(shake_x, 0.0)
 
-	# Apply squash/pop transform around visual_center
+	# Apply squash/pop spring transform around visual_center
 	draw_set_transform(
-		visual_center + draw_offset - visual_center * pop_scale,
+		visual_center + draw_offset - Vector2(visual_center.x * total_scale.x, visual_center.y * total_scale.y),
 		0.0,
-		Vector2(pop_scale, pop_scale)
+		total_scale
 	)
 
 	var is_fusion: bool = dish_def.is_fusion

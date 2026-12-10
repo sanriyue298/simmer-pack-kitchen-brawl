@@ -24,7 +24,7 @@ func _assert_eq(a: Variant, b: Variant, msg: String) -> void:
 
 
 func _initialize() -> void:
-	print("=== Simmer Pack v1.1.0 (Kitchen Brawl) Headless Test Suite ===")
+	print("=== Simmer Pack v1.2.0 (Phase 1 Polish) Headless Test Suite ===")
 	var catalog := ItemCatalog.new()
 
 	_test_catalog_and_assets(catalog)
@@ -36,6 +36,7 @@ func _initialize() -> void:
 	_test_m5_meta_profile_and_resume(catalog)
 	_test_m6_assets_safe_area_and_export(catalog)
 	_test_v110_fixes_mechanics_and_migration(catalog)
+	_test_v120_phase1_visuals_spring_and_undo(catalog)
 
 	print("=== Summary: %d passed, %d failed ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -1152,4 +1153,116 @@ func _test_v110_fixes_mechanics_and_migration(catalog: ItemCatalog) -> void:
 	_assert_true(marb_run.grid.merge_items(ep_a, ep_b), "Merge two 50%-OFF epic dishes into 2-star")
 	_assert_true(marb_run.get_sell_value(ep_b) <= 8, "Merged double half-price 2-star dish yields zero buy-sell gold arbitrage (got=%d)" % marb_run.get_sell_value(ep_b))
 
-	print("[9/9] v1.1.0 Fixes, Boss Skills, Ultimates, Events, Swap, 2-Star Shop, Migration & Ascension done (%d passed, %d failed)" % [_passed, _failed])
+	print("[9/10] v1.1.0 Fixes, Boss Skills, Ultimates, Events, Swap, 2-Star Shop, Migration & Ascension done (%d passed, %d failed)" % [_passed, _failed])
+
+
+func _test_v120_phase1_visuals_spring_and_undo(catalog: ItemCatalog) -> void:
+	# 1. Embedded SIL OFL 1.1 subset fonts exist and load with FontVariation fallback chain
+	var font_paths: Array[String] = [
+		UiThemeV2.FONT_BODY_REG_PATH,
+		UiThemeV2.FONT_BODY_BOLD_PATH,
+		UiThemeV2.FONT_DISPLAY_PATH,
+	]
+	for fp: String in font_paths:
+		_assert_true(ResourceLoader.exists(fp), "Embedded font asset exists: %s" % fp)
+	var f_reg: Font = UiThemeV2.get_font_regular()
+	var f_bold: Font = UiThemeV2.get_font_bold()
+	var f_disp: Font = UiThemeV2.get_font_display()
+	_assert_true(f_reg is FontVariation and (f_reg as FontVariation).base_font != null, "UiThemeV2.get_font_regular loads embedded FontFile")
+	_assert_true(f_bold is FontVariation and (f_bold as FontVariation).base_font != null, "UiThemeV2.get_font_bold loads embedded FontFile")
+	_assert_true(f_disp is FontVariation and (f_disp as FontVariation).base_font != null, "UiThemeV2.get_font_display loads embedded Display FontFile")
+
+	# 2. All 4 CC0 procedural micro-textures exist and resolve to valid Texture2D dimensions
+	var tex_paths: Array[String] = [
+		UiThemeV2.TEX_PAPER_PATH,
+		UiThemeV2.TEX_WOOD_PATH,
+		UiThemeV2.TEX_GINGHAM_PATH,
+		UiThemeV2.TEX_VIGNETTE_PATH,
+	]
+	for tp: String in tex_paths:
+		var tx: Texture2D = UiThemeV2.load_texture_cached(tp)
+		_assert_true(tx != null and tx.get_width() >= 128 and tx.get_height() >= 128, "Micro-texture valid >=128px: %s" % tp)
+
+	# 3. 2D Foil card shader (OpenGL ES 3.0 gl_compatibility safe) compiles & creates material
+	_assert_true(ResourceLoader.exists(UiThemeV2.SHADER_FOIL_CARD_PATH), "2D foil card shader file exists")
+	var foil_mat: ShaderMaterial = UiThemeV2.create_foil_material(0.75)
+	_assert_true(foil_mat != null and foil_mat.shader != null, "UiThemeV2.create_foil_material builds valid ShaderMaterial")
+
+	# 4. Second-Order Dynamics Spring stability (scalar & Vector2 converge cleanly with no NaN)
+	var spr := SpringDynamicsV2.new(6.0, 0.52, 1.2, 0.0, Vector2.ONE)
+	spr.impulse(2.5)
+	spr.impulse_v2(Vector2(-2.0, 2.2))
+	var had_nan: bool = false
+	for _step: int in range(180):
+		var v: float = spr.step(1.0 / 60.0, 0.0)
+		var v2: Vector2 = spr.step_v2(1.0 / 60.0, Vector2.ONE)
+		if is_nan(v) or is_nan(v2.x) or is_nan(v2.y):
+			had_nan = true
+			break
+	_assert_true(not had_nan, "SpringDynamicsV2 never produces NaN across 180 ticks")
+	_assert_true(spr.is_settled(0.0, 0.01, 0.05), "SpringDynamicsV2 scalar converges to target after impulse")
+	_assert_true(spr.is_settled_v2(Vector2.ONE, 0.01, 0.05), "SpringDynamicsV2 Vector2 converges to Vector2.ONE after bounce")
+
+	# 5. Prep Board Single-Turn Undo stack: layout restore + strict anti-SL clearing on shop/gold/battle/load
+	var urun := RunStateV2.new(catalog)
+	urun.start_new_run("bobo", 12020)
+	_assert_true(not urun.can_undo_board(), "Fresh run starts with empty board undo stack")
+	var items_init: Array[V2Types.DishInstance] = urun.grid.get_all_board_items()
+	_assert_true(items_init.size() >= 2, "Starter board has 2 dishes for undo test")
+	var first_item: V2Types.DishInstance = items_init[0]
+	var orig_pos: Vector2i = first_item.grid_pos
+	var orig_rot: int = first_item.rotation
+	var orig_uid: int = first_item.uid
+
+	# Push snapshot, move to storage, undo -> restored on board at original pos/rot
+	urun.push_board_undo_snapshot()
+	_assert_true(urun.grid.move_to_storage(first_item), "Move starter dish to storage")
+	_assert_eq(urun.get_board_undo_count(), 1, "Undo stack records 1 layout step")
+	_assert_true(urun.undo_last_board_action(), "Undo restores moved dish back to board")
+	var restored: V2Types.DishInstance = urun.grid.get_item_by_uid(orig_uid)
+	_assert_true(restored != null and urun.grid.get_item_at(orig_pos) == restored and restored.grid_pos == orig_pos and restored.rotation == orig_rot, "Undone dish matches original board coords and rotation")
+	_assert_true(not urun.can_undo_board(), "Undo stack empty after popping sole snapshot")
+
+	# Anti-SL guard 1: Shop reroll clears undo stack
+	urun.push_board_undo_snapshot()
+	_assert_true(urun.can_undo_board(), "Undo stack populated before reroll")
+	_assert_true(urun.roll_shop(true), "Shop reroll succeeds")
+	_assert_true(not urun.can_undo_board(), "Shop reroll clears board undo stack (anti-SL)")
+
+	# Anti-SL guard 2: Buying an offer clears undo stack
+	urun.push_board_undo_snapshot()
+	var bought_any: bool = false
+	for oi: int in range(RunStateV2.SHOP_DISH_SLOTS):
+		var res_b: Dictionary = urun.buy_offer(oi)
+		if not res_b.is_empty():
+			bought_any = true
+			break
+	_assert_true(bought_any, "Bought a shop dish for anti-SL check")
+	_assert_true(not urun.can_undo_board(), "Shop purchase clears board undo stack (anti-SL)")
+
+	# Anti-SL guard 3: Selling an item clears undo stack
+	var sell_target: V2Types.DishInstance = urun.grid.storage[0] if not urun.grid.storage.is_empty() else urun.grid.get_all_board_items()[0]
+	urun.push_board_undo_snapshot()
+	_assert_true(urun.sell_item(sell_target.uid) > 0, "Sell item succeeds")
+	_assert_true(not urun.can_undo_board(), "Selling item clears board undo stack (anti-SL)")
+
+	# Anti-SL guard 4: Starting battle clears undo stack
+	urun.push_board_undo_snapshot()
+	var bsim: BattleSim = urun.begin_battle(false)
+	_assert_true(bsim != null and not urun.can_undo_board(), "Beginning battle clears board undo stack")
+
+	# 6. DishTileV2 & KitchenArenaView instantiate cleanly with new Phase 1 features
+	var sample_def: V2Types.DishDef = catalog.get_dish("molten_butter_oven")
+	var sample_inst := V2Types.DishInstance.new()
+	sample_inst.uid = 777
+	sample_inst.dish_id = "molten_butter_oven"
+	sample_inst.star = 2
+	var dt := DishTileV2.new()
+	dt.setup(sample_inst, sample_def, catalog, 72.0)
+	dt.set_foil_tilt(0.4, -0.2)
+	dt.play_drop_bounce(1.1)
+	_assert_true(dt.material is ShaderMaterial, "Legendary 2-star DishTileV2 equips 2D foil ShaderMaterial")
+	dt.free()
+
+	print("[10/10] v1.2.0 Phase 1 Embedded Fonts, Micro-Textures, Foil Shader, Spring & Board Undo done (%d passed, %d failed)" % [_passed, _failed])
+

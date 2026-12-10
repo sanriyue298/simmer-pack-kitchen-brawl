@@ -16,6 +16,7 @@ const SHOP_TOTAL_SLOTS: int = 5 # 4 dishes + 1 pouch slot
 const INITIAL_GOLD: int = 12
 const BASE_REROLL_COST: int = 2
 const INSTANT_FUSE_COST: int = 2
+const MAX_BOARD_UNDO_STEPS: int = 16
 
 var catalog: ItemCatalog
 var grid: BagGrid
@@ -56,6 +57,44 @@ var last_battle_result: V2Types.BattleResult = null
 var active_battle: BattleSim = null
 
 var _next_uid: int = 1
+var _board_undo_stack: Array[Dictionary] = []
+
+
+# --- Single-Turn Prep Board Undo Stack (Strictly layout-only; cleared on any shop/gold/RNG action) ---
+
+func push_board_undo_snapshot() -> void:
+	if phase != Phase.PREP or grid == null:
+		return
+	var snap: Dictionary = grid.to_dict()
+	if not _board_undo_stack.is_empty():
+		var top: Dictionary = _board_undo_stack[_board_undo_stack.size() - 1]
+		if JSON.stringify(top) == JSON.stringify(snap):
+			return
+	_board_undo_stack.append(snap)
+	if _board_undo_stack.size() > MAX_BOARD_UNDO_STEPS:
+		_board_undo_stack.pop_front()
+
+
+func can_undo_board() -> bool:
+	return phase == Phase.PREP and not _board_undo_stack.is_empty()
+
+
+func get_board_undo_count() -> int:
+	return _board_undo_stack.size() if phase == Phase.PREP else 0
+
+
+func clear_board_undo_history() -> void:
+	_board_undo_stack.clear()
+
+
+func undo_last_board_action() -> bool:
+	if not can_undo_board():
+		return false
+	var snap: Dictionary = _board_undo_stack.pop_back() as Dictionary
+	if snap.is_empty():
+		return false
+	grid.from_dict(snap)
+	return true
 
 
 func _init(p_catalog: ItemCatalog = null) -> void:
@@ -115,6 +154,7 @@ func start_new_run(
 	last_battle_result = null
 	active_battle = null
 	_next_uid = 1
+	clear_board_undo_history()
 
 	grid.reset_initial_board(chef.starter_cell_kind)
 
@@ -176,6 +216,7 @@ func roll_shop(charge_gold: bool = true) -> bool:
 			if gold < reroll_cost:
 				return false
 			gold -= reroll_cost
+	clear_board_undo_history()
 
 	# Ensure shop_offers array has SHOP_TOTAL_SLOTS entries
 	while shop_offers.size() < SHOP_TOTAL_SLOTS:
@@ -293,6 +334,7 @@ func buy_offer(offer_index: int) -> Dictionary:
 		shop_offers[offer_index] = offer
 		pending_pouch_id = item_id
 		phase = Phase.PLACE_POUCH
+		clear_board_undo_history()
 		return {"kind": "pouch", "pouch_id": item_id}
 
 	# Dish purchase (supports both 1★ and low-chance 2★ upgraded shop offers!)
@@ -309,6 +351,7 @@ func buy_offer(offer_index: int) -> Dictionary:
 
 	var inst: V2Types.DishInstance = create_dish_instance(item_id, offer_star)
 	inst.paid_cost = cost
+	clear_board_undo_history()
 	if can_storage:
 		grid.move_to_storage(inst)
 		return {"kind": "dish", "instance": inst, "auto_merged": false}
@@ -340,6 +383,7 @@ func buy_offer_to_board(offer_index: int, cell: Vector2i, rotation: int) -> Dict
 		shop_offers[offer_index] = offer
 		var tmp_inst: V2Types.DishInstance = create_dish_instance(item_id, offer_star)
 		tmp_inst.paid_cost = cost
+		clear_board_undo_history()
 		grid.merge_items(tmp_inst, existing_at)
 		return {"kind": "dish", "instance": existing_at, "auto_merged": true, "placed_on_board": true}
 
@@ -357,6 +401,7 @@ func buy_offer_to_board(offer_index: int, cell: Vector2i, rotation: int) -> Dict
 	shop_offers[offer_index] = offer
 	var inst: V2Types.DishInstance = create_dish_instance(item_id, offer_star)
 	inst.paid_cost = cost
+	clear_board_undo_history()
 	grid.place_item(inst, cell, rot)
 	return {"kind": "dish", "instance": inst, "auto_merged": false, "placed_on_board": true}
 
@@ -371,6 +416,7 @@ func place_pending_pouch(pos: Vector2i, rotation: int) -> bool:
 		return false
 	pending_pouch_id = ""
 	phase = Phase.PREP
+	clear_board_undo_history()
 	return true
 
 
@@ -393,6 +439,7 @@ func sell_item(uid: int) -> int:
 	if inst == null:
 		return 0
 	var refund: int = get_sell_value(inst)
+	clear_board_undo_history()
 	grid.remove_anywhere(uid)
 	gold += refund
 	return refund
@@ -413,6 +460,7 @@ func instant_fuse_link(link_index: int) -> V2Types.DishInstance:
 	if link_index < 0 or link_index >= links.size():
 		return null
 	gold -= INSTANT_FUSE_COST
+	clear_board_undo_history()
 	var fused: V2Types.DishInstance = grid.execute_fusion_link(links[link_index], _next_uid)
 	if fused != null:
 		_next_uid += 1
@@ -425,6 +473,7 @@ func instant_fuse_link(link_index: int) -> V2Types.DishInstance:
 func begin_battle(p_auto_ult: bool = false) -> BattleSim:
 	if phase != Phase.PREP:
 		return null
+	clear_board_undo_history()
 	phase = Phase.BATTLE
 	var sim := BattleSim.new()
 	var battle_seed: int = int(rng.randi())
@@ -872,6 +921,7 @@ func from_dict(d: Dictionary) -> bool:
 	_next_uid = maxi(1, int(d.get("next_uid", 1)))
 	active_battle = null
 	last_battle_result = null
+	clear_board_undo_history()
 
 	grid.from_dict(d.get("grid", {}) as Dictionary)
 	return true

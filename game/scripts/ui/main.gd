@@ -34,7 +34,10 @@ var _drag_def: V2Types.DishDef = null
 var _drag_rot: int = 0
 var _drag_floating_tile: DishTileV2 = null
 var _drag_prev_x: float = 0.0
+var _drag_prev_pos: Vector2 = Vector2.ZERO
 var _drag_tilt: float = 0.0
+var _drag_tilt_v2: Vector2 = Vector2.ZERO
+var _drag_tilt_spring: SpringDynamicsV2 = SpringDynamicsV2.new(5.6, 0.52, 1.15, 0.0, Vector2.ZERO)
 
 # UI Hierarchy
 var _bg_tex: Texture2D = null
@@ -161,6 +164,7 @@ func _build_ui() -> void:
 	_board.pouch_place_requested.connect(_on_pouch_place_requested)
 	_board.pouch_rotate_requested.connect(_on_pouch_rotate_requested)
 	_board.pouch_auto_place_requested.connect(_on_pouch_auto_place_requested)
+	_board.board_undo_requested.connect(_on_board_undo_requested)
 	_board.lobby_requested.connect(_on_board_lobby_requested)
 	add_child(_board)
 
@@ -671,6 +675,10 @@ func _input(event: InputEvent) -> void:
 		if ek.pressed and not ek.echo and ek.keycode == KEY_R:
 			_handle_rotate_shortcut()
 			return
+		if ek.pressed and not ek.echo and ek.keycode == KEY_Z and ek.ctrl_pressed and _drag_mode.is_empty():
+			_on_board_undo_requested()
+			get_viewport().set_input_as_handled()
+			return
 
 	if _drag_mode.is_empty():
 		return
@@ -723,7 +731,11 @@ func _begin_drag(mode: String, inst: V2Types.DishInstance, def: V2Types.DishDef,
 	_drag_floating_tile.scale = Vector2(1.06, 1.06)
 	_drag_floating_tile.modulate = Color(1.0, 1.0, 1.0, 0.94)
 	_drag_prev_x = global_pos.x
+	_drag_prev_pos = global_pos
 	_drag_tilt = 0.0
+	_drag_tilt_v2 = Vector2.ZERO
+	_drag_tilt_spring.reset(0.0)
+	_drag_tilt_spring.reset_v2(Vector2.ZERO)
 	_drag_layer.add_child(_drag_floating_tile)
 	if _drag_rotate_btn != null:
 		_drag_rotate_btn.visible = (def.shape_kind != V2Types.ShapeKind.CELL_1X1)
@@ -757,10 +769,16 @@ func _rotate_active_drag() -> void:
 
 func _update_active_drag(global_pos: Vector2) -> void:
 	if _drag_floating_tile != null:
-		var dx: float = global_pos.x - _drag_prev_x
+		var delta_p: Vector2 = global_pos - _drag_prev_pos
 		_drag_prev_x = global_pos.x
-		_drag_tilt = clampf(_drag_tilt * 0.72 + dx * 0.0085, -0.15, 0.15)
+		_drag_prev_pos = global_pos
+		var vel_impulse: float = clampf(delta_p.x * 0.042, -0.85, 0.85)
+		_drag_tilt_spring.impulse(vel_impulse)
+		_drag_tilt_spring.impulse_v2(Vector2(clampf(delta_p.x * 0.14, -2.5, 2.5), clampf(delta_p.y * 0.14, -2.5, 2.5)))
+		_drag_tilt = clampf(_drag_tilt_spring.value, -0.18, 0.18)
+		_drag_tilt_v2 = Vector2(clampf(_drag_tilt_spring.value_v2.x, -1.0, 1.0), clampf(_drag_tilt_spring.value_v2.y, -1.0, 1.0))
 		_drag_floating_tile.rotation = _drag_tilt
+		_drag_floating_tile.set_foil_tilt(_drag_tilt_v2.x, _drag_tilt_v2.y)
 		_drag_floating_tile.position = global_pos - _drag_layer.global_position - _drag_floating_tile.size * 0.5
 
 	var ignore_uid: int = _drag_inst.uid if (_drag_mode == "board" and _drag_inst != null) else -1
@@ -795,6 +813,8 @@ func _finish_active_drag(global_pos: Vector2) -> void:
 	_end_drag()
 
 	var feedback: String = ""
+	var bounce_uid: int = -1
+	var bounce_strength: float = 1.0
 	if mode == "board" or mode == "storage":
 		if inst == null:
 			_sync_all_views()
@@ -809,6 +829,8 @@ func _finish_active_drag(global_pos: Vector2) -> void:
 					_audio.play_coin()
 				_prev_fusion_keys = _collect_fusion_link_keys()
 		elif in_storage and mode == "board":
+			if run_state.grid.storage.size() < V2Types.STORAGE_CAPACITY:
+				run_state.push_board_undo_snapshot()
 			if run_state.grid.move_to_storage(inst):
 				feedback = "已将【%s】收进备菜区" % (def.display_name if def != null else inst.dish_id)
 				if _audio != null:
@@ -824,24 +846,35 @@ func _finish_active_drag(global_pos: Vector2) -> void:
 			var can_place: bool = bool(drop_info.get("can_place", false))
 			var can_swap: bool = bool(drop_info.get("can_swap", false))
 			if merge_tgt != null:
+				run_state.push_board_undo_snapshot()
 				if run_state.merge_by_uids(inst.uid, merge_tgt.uid):
 					feedback = "升星成功！【%s】升至 %d 星！" % [def.display_name if def != null else merge_tgt.dish_id, merge_tgt.star]
 					_board.set_selected_uid(merge_tgt.uid)
+					bounce_uid = merge_tgt.uid
+					bounce_strength = 1.45
 					_selected_storage_uid = -1
 					if _audio != null:
 						_audio.play_fusion_link()
 					_prev_fusion_keys = _collect_fusion_link_keys()
 			elif can_place and cell.x >= 0:
+				var moved_or_rotated: bool = (mode == "storage" or inst.grid_pos != cell or inst.rotation != rot)
+				if moved_or_rotated:
+					run_state.push_board_undo_snapshot()
 				if run_state.grid.place_item(inst, cell, rot):
 					_board.set_selected_uid(inst.uid)
+					bounce_uid = inst.uid
+					bounce_strength = 1.0
 					_selected_storage_uid = -1
 					if _audio != null:
 						_audio.play_wood_place()
 					_check_new_fusion_links()
 			elif can_swap and cell.x >= 0:
+				run_state.push_board_undo_snapshot()
 				var swap_res: Dictionary = run_state.grid.execute_swap_place(inst, cell, rot)
 				if bool(swap_res.get("ok", false)):
 					_board.set_selected_uid(inst.uid)
+					bounce_uid = inst.uid
+					bounce_strength = 1.15
 					_selected_storage_uid = -1
 					if _audio != null:
 						_audio.play_wood_place()
@@ -870,12 +903,16 @@ func _finish_active_drag(global_pos: Vector2) -> void:
 					if auto_m and b_inst != null:
 						feedback = "购买并合成！【%s】升至 %d 星！" % [def.display_name, b_inst.star]
 						_board.set_selected_uid(b_inst.uid)
+						bounce_uid = b_inst.uid
+						bounce_strength = 1.45
 						if _audio != null:
 							_audio.play_fusion_link()
 						_prev_fusion_keys = _collect_fusion_link_keys()
 					elif b_inst != null:
 						feedback = "已购入并摆盘【%s】" % def.display_name
 						_board.set_selected_uid(b_inst.uid)
+						bounce_uid = b_inst.uid
+						bounce_strength = 1.15
 						if _audio != null:
 							_audio.play_wood_place()
 						var got_fuse: bool = _check_new_fusion_links()
@@ -892,6 +929,8 @@ func _finish_active_drag(global_pos: Vector2) -> void:
 
 	_autosave_run()
 	_sync_all_views()
+	if bounce_uid >= 0 and _board != null:
+		_board.play_tile_bounce(bounce_uid, bounce_strength)
 	if not feedback.is_empty():
 		_board.set_inspect_message(feedback)
 
@@ -932,13 +971,19 @@ func _on_board_drag_started(inst: V2Types.DishInstance, global_pos: Vector2) -> 
 func _on_dish_rotate_requested(uid: int) -> void:
 	if run_state.phase != RunStateV2.Phase.PREP:
 		return
+	var before_snap: Dictionary = run_state.grid.to_dict()
 	if run_state.grid.rotate_placed_item(uid):
+		if JSON.stringify(before_snap) != JSON.stringify(run_state.grid.to_dict()):
+			run_state._board_undo_stack.append(before_snap)
+			if run_state._board_undo_stack.size() > RunStateV2.MAX_BOARD_UNDO_STEPS:
+				run_state._board_undo_stack.pop_front()
 		if _audio != null:
 			_audio.play_rotate_click()
 		_check_new_fusion_links()
 		_autosave_run()
 		_sync_all_views()
 		_board.set_selected_uid(uid)
+		_board.play_tile_bounce(uid, 0.85)
 	else:
 		if _audio != null:
 			_audio.play_error()
@@ -951,6 +996,8 @@ func _on_dish_to_storage_requested(uid: int) -> void:
 	var inst: V2Types.DishInstance = run_state.grid.get_item_by_uid(uid)
 	if inst == null:
 		return
+	if run_state.grid.storage.size() < V2Types.STORAGE_CAPACITY:
+		run_state.push_board_undo_snapshot()
 	if run_state.grid.move_to_storage(inst):
 		if _audio != null:
 			_audio.play_wood_place()
@@ -974,17 +1021,40 @@ func _on_board_empty_cell_clicked(cell_pos: Vector2i) -> void:
 		return
 	for rot_try: int in range(4):
 		if run_state.grid.can_place(inst, cell_pos, rot_try, inst.uid):
+			run_state.push_board_undo_snapshot()
 			run_state.grid.place_item(inst, cell_pos, rot_try)
 			_selected_storage_uid = -1
 			if _audio != null:
 				_audio.play_wood_place()
 			_check_new_fusion_links()
+			_autosave_run()
 			_sync_all_views()
 			_board.set_selected_uid(inst.uid)
+			_board.play_tile_bounce(inst.uid, 1.0)
 			return
 	if _audio != null:
 		_audio.play_error()
 	_board.set_inspect_message("该位置放不下这件料理，请点击其他空位或拖拽摆盘")
+
+
+func _on_board_undo_requested() -> void:
+	if battle_running or _post_battle_delay > 0.0 or run_state == null:
+		return
+	if run_state.phase != RunStateV2.Phase.PREP:
+		return
+	if run_state.undo_last_board_action():
+		_selected_storage_uid = -1
+		if _audio != null:
+			_audio.play_ui_click()
+		_prev_fusion_keys = _collect_fusion_link_keys()
+		_autosave_run()
+		_sync_all_views()
+		if _board != null:
+			_board.set_selected_uid(-1)
+			_board.set_inspect_message("已撤销上一步摆盘操作（剩余可撤销 %d 步）" % run_state.get_board_undo_count())
+	else:
+		if _audio != null:
+			_audio.play_error()
 
 
 func _on_instant_fuse_requested(link_index: int) -> void:
@@ -1198,7 +1268,11 @@ func _on_storage_dish_clicked(uid: int) -> void:
 		return
 	var def: V2Types.DishDef = catalog.get_dish(inst.dish_id)
 	# Mobile-friendly tap: try auto-placing onto board first; if board tight, keep selected
+	var pre_snap: Dictionary = run_state.grid.to_dict()
 	if run_state.grid.try_place_auto(inst):
+		run_state._board_undo_stack.append(pre_snap)
+		if run_state._board_undo_stack.size() > RunStateV2.MAX_BOARD_UNDO_STEPS:
+			run_state._board_undo_stack.pop_front()
 		_selected_storage_uid = -1
 		if _audio != null:
 			_audio.play_wood_place()
@@ -1206,6 +1280,7 @@ func _on_storage_dish_clicked(uid: int) -> void:
 		_autosave_run()
 		_sync_all_views()
 		_board.set_selected_uid(inst.uid)
+		_board.play_tile_bounce(inst.uid, 1.0)
 		_board.set_inspect_message("已自动摆盘【%s】，可继续拖拽微调或旋转！" % (def.display_name if def != null else inst.dish_id))
 	else:
 		_selected_storage_uid = uid
@@ -1281,9 +1356,12 @@ func _on_battle_start_requested() -> void:
 
 
 func _process(delta: float) -> void:
-	if _drag_floating_tile != null and absf(_drag_tilt) > 0.001:
-		_drag_tilt = lerpf(_drag_tilt, 0.0, minf(1.0, delta * 12.0))
+	if _drag_floating_tile != null:
+		_drag_tilt = clampf(_drag_tilt_spring.step(delta, 0.0), -0.18, 0.18)
+		var v2_t: Vector2 = _drag_tilt_spring.step_v2(delta, Vector2.ZERO)
+		_drag_tilt_v2 = Vector2(clampf(v2_t.x, -1.0, 1.0), clampf(v2_t.y, -1.0, 1.0))
 		_drag_floating_tile.rotation = _drag_tilt
+		_drag_floating_tile.set_foil_tilt(_drag_tilt_v2.x, _drag_tilt_v2.y)
 
 	if battle_running and active_sim != null and not active_sim.finished:
 		var mult: float = _arena.get_speed_multiplier() if _arena != null else 1.0

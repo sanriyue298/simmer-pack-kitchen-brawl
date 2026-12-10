@@ -100,6 +100,16 @@ var _banner_text: String = ""
 var _banner_col: Color = UiThemeV2.COL_CRIT_GOLD
 var _banner_timer: float = 0.0
 
+# Visual-only Hitstop, Camera Micro-Punch & Manga Ultimate Cut-in (zero impact on 60Hz BattleSim!)
+var _hitstop_timer: float = 0.0
+var _hitstop_cooldown: float = 0.0
+var _cam_zoom_punch: float = 0.0
+var _ult_cutin_timer: float = 0.0
+var _ult_cutin_duration: float = 0.68
+var _ult_cutin_title: String = ""
+var _ult_cutin_chef_id: String = "bobo"
+var _ult_cutin_col: Color = UiThemeV2.COL_BAKERY
+
 # VFX pools
 var _projectiles: Array[Dictionary] = []
 var _particles: Array[Dictionary] = []
@@ -307,6 +317,10 @@ func setup_preview(
 	_combo_pop = 0.0
 	_total_crits = 0
 	_banner_timer = 0.0
+	_hitstop_timer = 0.0
+	_hitstop_cooldown = 0.0
+	_cam_zoom_punch = 0.0
+	_ult_cutin_timer = 0.0
 	_ticker_text = _build_prep_ticker()
 
 	_projectiles.clear()
@@ -338,6 +352,10 @@ func start_battle_view(sim: BattleSim) -> void:
 	_combo_count = 0
 	_combo_pop = 0.0
 	_total_crits = 0
+	_hitstop_timer = 0.0
+	_hitstop_cooldown = 0.0
+	_cam_zoom_punch = 0.0
+	_ult_cutin_timer = 0.0
 	_banner_text = "开餐！美食攻势启动！"
 	_banner_col = UiThemeV2.COL_CRIT_GOLD
 	_banner_timer = 1.25
@@ -437,6 +455,13 @@ func handle_battle_events(events: Array[V2Types.BattleEvent], tile_pos_by_uid: D
 			"chef_ultimate":
 				_chef_lunge = 1.0
 				_add_shake(10.0)
+				_cam_zoom_punch = 1.0
+				_hitstop_timer = 0.045
+				_hitstop_cooldown = 0.25
+				_ult_cutin_timer = _ult_cutin_duration
+				_ult_cutin_chef_id = chef_def.id if chef_def != null else "bobo"
+				_ult_cutin_title = (chef_def.ult_name + "！") if (chef_def != null and not chef_def.ult_name.is_empty()) else "主厨必杀！"
+				_ult_cutin_col = UiThemeV2.get_chef_color(_ult_cutin_chef_id)
 				_banner_text = ev.note
 				_banner_col = UiThemeV2.COL_CRIT_GOLD
 				_banner_timer = 1.85
@@ -692,6 +717,17 @@ func _process(delta: float) -> void:
 
 	if _banner_timer > 0.0:
 		_banner_timer = maxf(0.0, _banner_timer - delta)
+	if _ult_cutin_timer > 0.0:
+		_ult_cutin_timer = maxf(0.0, _ult_cutin_timer - delta)
+	if _hitstop_cooldown > 0.0:
+		_hitstop_cooldown = maxf(0.0, _hitstop_cooldown - delta)
+	if _cam_zoom_punch > 0.0:
+		_cam_zoom_punch = maxf(0.0, _cam_zoom_punch - delta * 6.5)
+
+	var vfx_dt: float = vis_dt
+	if _hitstop_timer > 0.0:
+		_hitstop_timer = maxf(0.0, _hitstop_timer - delta)
+		vfx_dt = vis_dt * 0.08
 
 	for k: String in STATUS_KEYS:
 		var pv: float = float(_status_pops.get(k, 0.0))
@@ -709,7 +745,7 @@ func _process(delta: float) -> void:
 		_shake_mag = 0.0
 		_shake_offset = Vector2.ZERO
 
-	_step_vfx(vis_dt)
+	_step_vfx(vfx_dt)
 	_update_customer_sprite_transform()
 
 	var has_active_vfx: bool = (
@@ -720,6 +756,8 @@ func _process(delta: float) -> void:
 		or not _floaters.is_empty()
 		or _shake_mag > 0.0
 		or _banner_timer > 0.0
+		or _ult_cutin_timer > 0.0
+		or _cam_zoom_punch > 0.0
 		or _chef_hit_flash > 0.0
 		or _cust_hit_flash > 0.0
 	)
@@ -916,6 +954,10 @@ func _apply_customer_hit(damage: float, is_crit: bool, is_spice: bool, note: Str
 		if audio != null:
 			audio.play_crit_hammer(_combo_count)
 		_add_shake(7.8)
+		_cam_zoom_punch = maxf(_cam_zoom_punch, 0.72 if dmg_int >= 35 else 0.42)
+		if _hitstop_cooldown <= 0.0 and dmg_int >= 24:
+			_hitstop_timer = 0.04
+			_hitstop_cooldown = 0.22
 		_spawn_ring(cust_pos, UiThemeV2.COL_CRIT_GOLD, 18.0, 88.0, 0.30)
 		_spawn_ring(cust_pos, UiThemeV2.COL_CRIT_RED, 10.0, 62.0, 0.22)
 		_spawn_burst(cust_pos, UiThemeV2.COL_CRIT_GOLD, 14, 210.0)
@@ -1052,8 +1094,10 @@ func _draw() -> void:
 	# 2. Top HUD Bar (Stage pill, 5 Hearts, Timer / Frenzy)
 	_draw_top_hud_bar(w)
 
-	# 3. Shaken Stage Content (Chef Fighter, Customer Counter Bars, Center COMBO)
-	draw_set_transform(_shake_offset, 0.0, Vector2.ONE)
+	# 3. Shaken Stage Content with Camera Micro-Punch (Chef Fighter, Customer Counter Bars, Center COMBO)
+	var zoom_s: float = 1.0 + _cam_zoom_punch * 0.026
+	var stage_pivot := Vector2(w * 0.5, h * 0.42)
+	draw_set_transform(_shake_offset + stage_pivot * (1.0 - zoom_s), 0.0, Vector2(zoom_s, zoom_s))
 	_draw_chef_side(w, h)
 	_draw_customer_side(w, h)
 	_draw_center_combo(w, h)
@@ -1075,9 +1119,51 @@ func _draw_bakery_stage_background(w: float, h: float) -> void:
 	else:
 		draw_rect(stage_rect, UiThemeV2.CREAM_BG, true)
 
-	# Warm bakery sunbeam glow overlay
-	var glow_col: Color = Color(1.0, 0.42, 0.25, 0.14 + 0.06 * sin(_anim_time * 7.0)) if _frenzy_active else Color(1.0, 0.91, 0.72, 0.22)
-	draw_circle(Vector2(w * 0.5, h * 0.28), w * 0.42, glow_col)
+	# Three-Period Business Atmosphere Lighting (1-3 Morning Market / 4-6 Lunch Rush / 7+ Late-Night Michelin)
+	if _frenzy_active:
+		var glow_col: Color = Color(1.0, 0.42, 0.25, 0.16 + 0.07 * sin(_anim_time * 7.0))
+		draw_circle(Vector2(w * 0.5, h * 0.28), w * 0.44, glow_col)
+	elif stage_num <= 3:
+		# Morning Market: crisp warm golden slanted sunbeams
+		draw_rect(stage_rect, Color(1.0, 0.96, 0.84, 0.14), true)
+		for bi: int in range(3):
+			var bx: float = w * (0.14 + float(bi) * 0.28) + sin(_anim_time * 0.6 + float(bi)) * 8.0
+			var beam := PackedVector2Array([
+				Vector2(bx, 0.0),
+				Vector2(bx + 76.0, 0.0),
+				Vector2(bx - 42.0, h * 0.78),
+				Vector2(bx - 118.0, h * 0.78),
+			])
+			draw_colored_polygon(beam, Color(1.0, 0.95, 0.74, 0.11))
+		draw_circle(Vector2(w * 0.5, h * 0.24), w * 0.40, Color(1.0, 0.93, 0.74, 0.20))
+	elif stage_num <= 6:
+		# Lunch Rush: warm amber bustle + gently rising kitchen steam puffs
+		draw_rect(stage_rect, Color(0.98, 0.80, 0.56, 0.11), true)
+		draw_circle(Vector2(w * 0.5, h * 0.30), w * 0.45, Color(1.0, 0.85, 0.58, 0.22))
+		for si: int in range(5):
+			var st: float = fmod(_anim_time * 0.26 + float(si) * 0.21, 1.0)
+			var sx: float = w * (0.16 + float(si) * 0.17) + sin(_anim_time * 1.9 + float(si) * 1.4) * 14.0
+			var sy: float = lerpf(h * 0.60, h * 0.10, st)
+			var sa: float = sin(st * PI) * 0.18
+			draw_circle(Vector2(sx, sy), lerpf(9.0, 22.0, st), Color(1.0, 0.97, 0.91, sa))
+	else:
+		# Late-Night Michelin: rich twilight wash + warm orange pendant spotlight cone + golden motes
+		draw_rect(stage_rect, Color(0.18, 0.12, 0.24, 0.24), true)
+		var cone := PackedVector2Array([
+			Vector2(w * 0.38, 0.0),
+			Vector2(w * 0.62, 0.0),
+			Vector2(w * 0.88, h * 0.82),
+			Vector2(w * 0.12, h * 0.82),
+		])
+		draw_colored_polygon(cone, Color(1.0, 0.76, 0.42, 0.16 + 0.03 * sin(_anim_time * 2.2)))
+		draw_circle(Vector2(w * 0.5, h * 0.28), w * 0.36, Color(1.0, 0.72, 0.36, 0.18))
+		for mi: int in range(6):
+			var mx: float = w * (0.18 + float(mi) * 0.13) + sin(_anim_time * 1.1 + float(mi) * 1.8) * 12.0
+			var my: float = h * (0.18 + fmod(float(mi) * 0.19 + _anim_time * 0.05, 0.45))
+			var ma: float = 0.28 + 0.24 * sin(_anim_time * 2.8 + float(mi))
+			draw_circle(Vector2(mx, my), 2.8, Color(1.0, 0.88, 0.52, ma))
+
+	UiThemeV2.draw_vignette_overlay(self, stage_rect, 0.48 if stage_num >= 7 else 0.26)
 
 	# Cozy wooden bakery counter ledge behind fighters (soft elevation shadow, lighter inner border)
 	var counter_y: float = h * 0.525
@@ -1458,7 +1544,7 @@ func _draw_center_combo(w: float, h: float) -> void:
 
 		var num_sz: int = clampi(int(roundf(38.0 * pop)), 34, 52)
 		UiThemeV2.draw_outlined_text(
-			self, f_bold,
+			self, UiThemeV2.get_font_display(),
 			Vector2(cx - 72.0, cy + 10.0),
 			"%d" % _combo_count,
 			HORIZONTAL_ALIGNMENT_CENTER, 144.0, num_sz,
@@ -1624,13 +1710,21 @@ func _draw_vfx_overlay() -> void:
 		var out_c := Color(UiThemeV2.COL_CRIT_RED.r, UiThemeV2.COL_CRIT_RED.g, UiThemeV2.COL_CRIT_RED.b, alpha) if is_big else Color(UiThemeV2.COCOA_DARK.r, UiThemeV2.COCOA_DARK.g, UiThemeV2.COCOA_DARK.b, alpha)
 		var fsize: int = maxi(14, int(roundf(float(int(fl["font_size"])) * pop)))
 		var pos: Vector2 = fl["pos"] as Vector2
+		var f_num: Font = UiThemeV2.get_font_display() if is_big else f_bold
 		UiThemeV2.draw_outlined_text(
-			_vfx_layer, f_bold,
+			_vfx_layer, f_num,
 			Vector2(pos.x - 110.0, pos.y),
 			str(fl["text"]),
 			HORIZONTAL_ALIGNMENT_CENTER, 220.0, fsize,
 			fill_c, out_c, 6 if is_big else 4
 		)
+
+	# 4b. Customer 3-Stage Emotion Visual Feedback (0-40% Picky / 40-80% Eager / 80%+ Blissful!)
+	_draw_customer_emotion_overlay()
+
+	# 4c. Chef Ultimate Manga Speed-Line Cut-in Banner (0.68s cinematic impact!)
+	if _ult_cutin_timer > 0.0:
+		_draw_ult_cutin_overlay()
 
 	# 5. Center Event Banner (Battle Start / Frenzy / Victory / Defeat)
 	if _banner_timer > 0.0 and not _banner_text.is_empty():
@@ -1651,3 +1745,104 @@ func _draw_vfx_overlay() -> void:
 			Color(_banner_col.r, _banner_col.g, _banner_col.b, alpha),
 			Color(0.18, 0.09, 0.06, alpha), 4
 		)
+
+
+func _draw_customer_emotion_overlay() -> void:
+	if _vfx_layer == null or (not battle_active and _disp_hunger <= 0.5):
+		return
+	var h_ratio: float = clampf(_disp_hunger / maxf(1.0, _customer_target), 0.0, 1.0)
+	var anchor: Vector2 = _get_customer_anchor_local() + _shake_offset
+	var f_bold: Font = UiThemeV2.get_font_bold()
+
+	if h_ratio < 0.40:
+		# Stage 1 (0-40%): Picky cool sigh puff & "?" mood bubble
+		var bob: float = sin(_anim_time * 3.8) * 3.5
+		var bp: Vector2 = anchor + Vector2(46.0, -56.0 + bob)
+		var br := Rect2(bp - Vector2(14.0, 14.0), Vector2(28.0, 26.0))
+		UiThemeV2.draw_rounded_box(_vfx_layer, br, Color(0.88, 0.96, 1.0, 0.90), UiThemeV2.COL_STATUS_CHILL, 11.0, 1.8)
+		_vfx_layer.draw_string(f_bold, Vector2(br.position.x, br.position.y + 19.0), "?", HORIZONTAL_ALIGNMENT_CENTER, br.size.x, 16, UiThemeV2.COL_STATUS_CHILL.darkened(0.25))
+	elif h_ratio < 0.80:
+		# Stage 2 (40-80%): Delighted cheek blush + sparkling anticipation stars
+		_vfx_layer.draw_circle(anchor + Vector2(-24.0, -2.0), 11.0, Color(1.0, 0.58, 0.66, 0.28))
+		_vfx_layer.draw_circle(anchor + Vector2(24.0, -2.0), 11.0, Color(1.0, 0.58, 0.66, 0.28))
+		for k: int in range(2):
+			var ph: float = fmod(_anim_time * 1.4 + float(k) * 0.5, 1.0)
+			var sp: Vector2 = anchor + Vector2(42.0 - float(k) * 86.0, -34.0 - ph * 26.0)
+			var sa: float = sin(ph * PI)
+			UiThemeV2.draw_sparkle(_vfx_layer, sp, 7.5 + sa * 3.0, Color(1.0, 0.86, 0.24, 0.90 * sa))
+	else:
+		# Stage 3 (80%+): Blissful melt glow + floating pink hearts!
+		var glow_p: float = 0.65 + 0.35 * sin(_anim_time * 6.0)
+		_vfx_layer.draw_circle(anchor + Vector2(0.0, -6.0), 68.0, Color(1.0, 0.66, 0.78, 0.16 * glow_p))
+		_vfx_layer.draw_circle(anchor + Vector2(-24.0, -2.0), 13.0, Color(1.0, 0.48, 0.60, 0.38))
+		_vfx_layer.draw_circle(anchor + Vector2(24.0, -2.0), 13.0, Color(1.0, 0.48, 0.60, 0.38))
+		for k: int in range(3):
+			var ph: float = fmod(_anim_time * 1.25 + float(k) * 0.33, 1.0)
+			var hx: float = anchor.x + (float(k - 1) * 34.0) + sin(_anim_time * 4.0 + float(k) * 2.1) * 8.0
+			var hy: float = anchor.y - 34.0 - ph * 44.0
+			var ha: float = sin(ph * PI)
+			UiThemeV2.draw_heart(_vfx_layer, Vector2(hx, hy), 13.0 + ha * 4.0, Color(0.98, 0.36, 0.54, ha), Color(0.294, 0.180, 0.125, ha * 0.85), true)
+
+
+func _draw_ult_cutin_overlay() -> void:
+	if _vfx_layer == null:
+		return
+	var w: float = maxf(360.0, size.x)
+	var h: float = maxf(240.0, size.y)
+	var progress: float = 1.0 - clampf(_ult_cutin_timer / maxf(0.05, _ult_cutin_duration), 0.0, 1.0)
+	var alpha: float = 1.0
+	if progress < 0.16:
+		alpha = progress / 0.16
+	elif progress > 0.76:
+		alpha = (1.0 - progress) / 0.24
+	alpha = clampf(alpha, 0.0, 1.0)
+
+	# Full-width dramatic manga ribbon across center of arena
+	var band_h: float = 96.0 * (0.75 + 0.25 * minf(1.0, progress * 5.0))
+	var cy: float = h * 0.40
+	var skew: float = 16.0
+	var ribbon := PackedVector2Array([
+		Vector2(0.0, cy - band_h * 0.5 + skew),
+		Vector2(w, cy - band_h * 0.5 - skew),
+		Vector2(w, cy + band_h * 0.5 - skew),
+		Vector2(0.0, cy + band_h * 0.5 + skew),
+	])
+	var dark_bg := Color(0.20, 0.10, 0.07, 0.90 * alpha)
+	var accent: Color = _ult_cutin_col
+	_vfx_layer.draw_colored_polygon(ribbon, dark_bg)
+	_vfx_layer.draw_line(ribbon[0], ribbon[1], Color(accent.r, accent.g, accent.b, alpha), 4.0, true)
+	_vfx_layer.draw_line(ribbon[3], ribbon[2], Color(1.0, 0.88, 0.36, alpha), 4.0, true)
+
+	# Animated manga speed lines streaking horizontally
+	for li: int in range(10):
+		var frac: float = (float(li) + 0.5) / 10.0
+		var ly: float = (cy - band_h * 0.44) + frac * band_h * 0.88
+		var spd_x: float = fmod(progress * 960.0 + float(li) * 137.0, w + 260.0) - 180.0
+		var seg_len: float = 90.0 + float(li % 3) * 55.0
+		var lc := Color(1.0, 0.92, 0.65, (0.22 + 0.18 * float(li % 2)) * alpha)
+		_vfx_layer.draw_line(Vector2(spd_x, ly + 4.0), Vector2(spd_x + seg_len, ly - 4.0), lc, 2.2, true)
+
+	# Chef portrait rushing in from left with crisp ease-out
+	var slide_t: float = 1.0 - pow(1.0 - minf(1.0, progress * 3.4), 3.0)
+	var p_cx: float = lerpf(-70.0, w * 0.24, slide_t)
+	var p_cy: float = cy + 2.0
+	var p_tex: Texture2D = UiThemeV2.load_chef_portrait(_ult_cutin_chef_id)
+	if p_tex != null:
+		_vfx_layer.draw_circle(Vector2(p_cx, p_cy), 54.0, Color(accent.r, accent.g, accent.b, 0.34 * alpha))
+		var psz: float = 112.0
+		_vfx_layer.draw_texture_rect(p_tex, Rect2(Vector2(p_cx - psz * 0.5, p_cy - psz * 0.54), Vector2(psz, psz)), false, Color(1.0, 1.0, 1.0, alpha))
+
+	# Bold Display Font Ultimate Name sweeping in from right
+	var txt_x: float = lerpf(w * 0.60, w * 0.33, slide_t)
+	var f_disp: Font = UiThemeV2.get_font_display()
+	var f_bold: Font = UiThemeV2.get_font_bold()
+	_vfx_layer.draw_string(f_bold, Vector2(txt_x + 4.0, cy - 20.0), "主厨必杀技 · CHEF ULTIMATE", HORIZONTAL_ALIGNMENT_LEFT, w * 0.62, 13, Color(1.0, 0.88, 0.45, alpha))
+	UiThemeV2.draw_outlined_text(
+		_vfx_layer, f_disp,
+		Vector2(txt_x, cy + 24.0),
+		_ult_cutin_title,
+		HORIZONTAL_ALIGNMENT_LEFT, w * 0.64, 42,
+		Color(1.0, 0.94, 0.72, alpha),
+		Color(accent.r * 0.45, accent.g * 0.20, accent.b * 0.15, alpha),
+		7
+	)

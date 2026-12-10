@@ -640,13 +640,32 @@ func _draw() -> void:
 	var f_bold: Font = UiThemeV2.get_font_bold()
 	var f_reg: Font = UiThemeV2.get_font_regular()
 
-	# 1. Warm bakery backdrop
+	# 1. Warm bakery backdrop + cozy gingham weave + pendant lamp glow + rising bakery steam
 	var full_rect := Rect2(Vector2.ZERO, Vector2(w, h))
 	if _bg_tex != null:
 		draw_texture_rect(_bg_tex, full_rect, false)
-		draw_rect(full_rect, Color(1.0, 0.96, 0.90, 0.62), true)
+		draw_rect(full_rect, Color(1.0, 0.96, 0.90, 0.58), true)
 	else:
 		draw_rect(full_rect, UiThemeV2.CREAM_BG, true)
+	UiThemeV2.draw_tiled_texture(self, full_rect, UiThemeV2.TEX_GINGHAM_PATH, Color(1.0, 1.0, 1.0, 0.24))
+
+	# Gently swaying overhead bakery pendant lamp warm aura
+	var lamp_sway: float = sin(_anim_time * 0.95) * 18.0
+	var lamp_pulse: float = 0.88 + 0.12 * sin(_anim_time * 1.8)
+	var lamp_center := Vector2(w * 0.5 + lamp_sway, 128.0)
+	draw_circle(lamp_center, w * 0.44, Color(1.0, 0.91, 0.68, 0.16 * lamp_pulse))
+	draw_circle(lamp_center, w * 0.26, Color(1.0, 0.95, 0.80, 0.18 * lamp_pulse))
+
+	# Rising warm bread steam wisps & golden flour motes (lightweight procedural idle ambiance)
+	for s_i: int in range(6):
+		var cyc: float = fmod(_anim_time * (0.14 + float(s_i % 3) * 0.03) + float(s_i) * 0.19, 1.0)
+		var base_x: float = 70.0 + float(s_i) * (w - 140.0) / 5.0
+		var wx: float = base_x + sin(_anim_time * 1.3 + float(s_i) * 1.7 + cyc * 4.5) * 22.0
+		var wy: float = lerpf(h - 90.0, 120.0, cyc)
+		var sa: float = sin(cyc * PI) * 0.22
+		var sr: float = lerpf(10.0, 26.0, cyc)
+		draw_circle(Vector2(wx, wy), sr, Color(1.0, 0.98, 0.93, sa))
+		draw_circle(Vector2(wx + 6.0, wy - 7.0), sr * 0.62, Color(1.0, 0.95, 0.86, sa * 0.85))
 
 	# Soft animated golden sparkles
 	for i: int in range(8):
@@ -654,6 +673,8 @@ func _draw() -> void:
 		var sy: float = 110.0 + sin(_anim_time * 1.4 + float(i) * 1.1) * 18.0 + float((i % 3) * 44)
 		var pulse: float = 0.55 + 0.45 * sin(_anim_time * 2.5 + float(i) * 0.9)
 		UiThemeV2.draw_sparkle(self, Vector2(sx, sy), 6.0 + pulse * 3.5, Color(1.0, 0.84, 0.30, 0.35 + pulse * 0.35))
+
+	UiThemeV2.draw_vignette_overlay(self, full_rect, 0.34)
 
 	_draw_top_status_bar(w, f_bold, f_reg)
 	_draw_hero_banner(w, f_bold, f_reg)
@@ -720,9 +741,10 @@ func _draw_hero_banner(w: float, f_bold: Font, f_reg: Font) -> void:
 		var dr := Rect2(c - Vector2(24.0, 24.0), Vector2(48.0, 48.0))
 		draw_texture_rect(_hero_dish_tex[i], dr, false)
 
-	# Title & subtitle
+	# Title & subtitle (embedded Source Han Serif Heavy storybook display title!)
+	var f_disp: Font = UiThemeV2.get_font_display()
 	UiThemeV2.draw_outlined_text(
-		self, f_bold,
+		self, f_disp,
 		Vector2(banner.position.x, banner.position.y + 82.0),
 		"咕嘟便当",
 		HORIZONTAL_ALIGNMENT_CENTER, banner.size.x, 48,
@@ -805,8 +827,13 @@ func _draw_chef_emblem(center: Vector2, radius: float, chef_id: String, accent: 
 	draw_circle(center, radius, accent.lightened(0.55))
 	var p_tex: Texture2D = UiThemeV2.load_chef_portrait(chef_id)
 	if p_tex != null:
-		var sz: float = radius * 1.94
-		draw_texture_rect(p_tex, Rect2(center - Vector2(sz * 0.5, sz * 0.52), Vector2(sz, sz)), false, Color.WHITE)
+		var breath: float = sin(_anim_time * 2.4)
+		var sx: float = 1.0 - breath * 0.022
+		var sy: float = 1.0 + breath * 0.026
+		var bob_y: float = -breath * 2.0
+		var sz_w: float = radius * 1.94 * sx
+		var sz_h: float = radius * 1.94 * sy
+		draw_texture_rect(p_tex, Rect2(center + Vector2(-sz_w * 0.5, -sz_h * 0.52 + bob_y), Vector2(sz_w, sz_h)), false, Color.WHITE)
 		draw_arc(center, radius + 1.5, 0.0, TAU, 32, UiThemeV2.COCOA_DARK, 3.0, true)
 		if radius >= 30.0:
 			var skey: String = "heat"
