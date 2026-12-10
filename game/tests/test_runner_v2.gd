@@ -1109,4 +1109,47 @@ func _test_v110_fixes_mechanics_and_migration(catalog: ItemCatalog) -> void:
 	_assert_true(saw_star2, "Stage 8 shop rolls low-chance 2-star upgraded dish offers")
 	_assert_eq(s2_arb_bad, 0, "2-star shop offer preserves star=2 and prevents buy-sell arbitrage")
 
+	# 15. Regression guards: lethal Boss one-shot, Bobo ult event ordering, victory clears active_run, & merged sale anti-arbitrage
+	var b6_grid := BagGrid.new(catalog)
+	b6_grid.reset_initial_board(V2Types.CellKind.NORMAL)
+	var b6_sim := BattleSim.new()
+	b6_sim.start_battle(b6_grid, catalog, catalog.get_customer_for_stage(6, 0), catalog.get_chef("bobo"), [], 10, 1, false, {}, 0)
+	b6_sim.chef_hp = 1.0
+	b6_sim.chef_shield = 0.0
+	var lethal_evs: Array[V2Types.BattleEvent] = []
+	b6_sim._apply_tasty_damage(b6_sim.customer_target + 50.0, true, -1, "molten_butter_oven", "dish_trigger", lethal_evs)
+	_assert_true(b6_sim.finished and b6_sim.won and not b6_sim.boss_phase2_active, "Lethal hit on Stage 6 Boss wins cleanly without post-mortem dragon_roar counter-kill")
+
+	var u_grid := BagGrid.new(catalog)
+	u_grid.reset_initial_board(V2Types.CellKind.NORMAL)
+	var u_sim := BattleSim.new()
+	u_sim.start_battle(u_grid, catalog, catalog.get_customer_for_stage(1, 0), catalog.get_chef("bobo"), [], 10, 1, false, {}, 0)
+	u_sim.ult_charge = V2Types.ULTIMATE_MAX_CHARGE
+	u_sim.customer_hunger = u_sim.customer_target - 5.0
+	var u_evs: Array[V2Types.BattleEvent] = u_sim.try_trigger_ultimate()
+	_assert_true(not u_evs.is_empty() and u_evs[0].kind == "chef_ultimate", "Bobo ultimate emits chef_ultimate before passive fireball or victory event")
+
+	var vprof := MetaProfile.new("user://test_v110_vic_clear.json")
+	var vrun := RunStateV2.new(catalog)
+	vrun.start_new_run("bobo", 4242)
+	vrun.stage = 10
+	vrun.battles_won = 9
+	vprof.save_active_run(vrun, false)
+	_assert_true(vprof.has_active_run(), "Pre-Stage-10 checkpoint exists before Victory settlement")
+	vrun.battles_won = 10
+	vrun.phase = RunStateV2.Phase.VICTORY
+	vprof.record_run_settlement(vrun, true, false, false)
+	_assert_true(not vprof.has_active_run(), "Stage 10 victory milestone clears active_run so force-quit cannot re-farm stars")
+
+	var marb_run := RunStateV2.new(catalog)
+	marb_run.start_new_run("bobo", 9911)
+	var ep_a: V2Types.DishInstance = marb_run.create_dish_instance("magic_skillet", 1)
+	var ep_b: V2Types.DishInstance = marb_run.create_dish_instance("magic_skillet", 1)
+	ep_a.paid_cost = 4
+	ep_b.paid_cost = 4
+	marb_run.grid.move_to_storage(ep_a)
+	marb_run.grid.move_to_storage(ep_b)
+	_assert_true(marb_run.grid.merge_items(ep_a, ep_b), "Merge two 50%-OFF epic dishes into 2-star")
+	_assert_true(marb_run.get_sell_value(ep_b) <= 8, "Merged double half-price 2-star dish yields zero buy-sell gold arbitrage (got=%d)" % marb_run.get_sell_value(ep_b))
+
 	print("[9/9] v1.1.0 Fixes, Boss Skills, Ultimates, Events, Swap, 2-Star Shop, Migration & Ascension done (%d passed, %d failed)" % [_passed, _failed])

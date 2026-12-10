@@ -49,6 +49,7 @@ var _press_is_dragging: bool = false
 
 # Cached board visual stats & interactive hit zones
 var _anim_time: float = 0.0
+var _idle_overlay_accum: float = 0.0
 var _active_star_links: int = 0
 var _fusion_dish_count: int = 0
 var _fusion_links: Array[V2Types.FusionLink] = []
@@ -265,7 +266,8 @@ func update_drag_preview(
 	dish_def: V2Types.DishDef,
 	rotation: int,
 	global_pos: Vector2,
-	ignore_uid: int = -1
+	ignore_uid: int = -1,
+	offer_star: int = 1
 ) -> void:
 	_drag_active = (dish_def != null)
 	_drag_inst = inst
@@ -284,15 +286,15 @@ func update_drag_preview(
 		if grid.is_in_bounds(anchor):
 			_drag_hover_cell = anchor
 			var raw_cell: Vector2i = screen_to_cell(global_pos)
-			if _drag_inst != null and grid.is_in_bounds(raw_cell):
-				_drag_merge_target = grid.can_merge_at(_drag_inst, raw_cell)
+			var probe: V2Types.DishInstance = _drag_inst
+			if probe == null:
+				probe = V2Types.DishInstance.new()
+				probe.uid = -999
+				probe.dish_id = _drag_def.id
+				probe.star = clampi(offer_star, 1, V2Types.MAX_STAR)
+			if grid.is_in_bounds(raw_cell):
+				_drag_merge_target = grid.can_merge_at(probe, raw_cell)
 			if _drag_merge_target == null:
-				var probe: V2Types.DishInstance = _drag_inst
-				if probe == null:
-					probe = V2Types.DishInstance.new()
-					probe.uid = -999
-					probe.dish_id = _drag_def.id
-					probe.star = 1
 				_drag_can_place = grid.can_place(probe, anchor, _drag_rot, ignore_uid)
 				if not _drag_can_place and _drag_inst != null:
 					var swap_plan: Dictionary = grid.plan_swap_place(_drag_inst, anchor, _drag_rot)
@@ -592,6 +594,8 @@ func _gui_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	if not is_visible_in_tree():
+		return
 	_anim_time += delta
 	var has_vfx: bool = false
 	if not _fusion_vfx.is_empty():
@@ -606,9 +610,15 @@ func _process(delta: float) -> void:
 				_fusion_vfx[i] = fx
 				has_vfx = true
 			i -= 1
-	if has_vfx or not _fusion_links.is_empty() or _pouch_def != null or _drag_active or selected_uid >= 0:
+	if has_vfx or _drag_active:
 		if _overlay_layer != null:
 			_overlay_layer.queue_redraw()
+	elif not battle_active and (not _fusion_links.is_empty() or _pouch_def != null or selected_uid >= 0):
+		_idle_overlay_accum += delta
+		if _idle_overlay_accum >= 0.05:
+			_idle_overlay_accum = 0.0
+			if _overlay_layer != null:
+				_overlay_layer.queue_redraw()
 
 
 # --- Internal Calculations & Helpers ---
@@ -727,6 +737,33 @@ func _refresh_buttons_visibility() -> void:
 			UiThemeV2.style_action_button(_btn_fuse, UiThemeV2.RARITY_LEGEND_BORDER, UiThemeV2.RARITY_LEGEND_GLOW, UiThemeV2.COCOA_DARK)
 		else:
 			UiThemeV2.style_action_button(_btn_fuse, Color(0.84, 0.78, 0.70, 0.9), Color(0.84, 0.78, 0.70, 0.9), UiThemeV2.COCOA_SOFT)
+
+	_layout_bottom_action_buttons()
+
+
+func _layout_bottom_action_buttons() -> void:
+	var w: float = maxf(360.0, size.x)
+	var h: float = maxf(320.0, size.y)
+	var bottom_bar_h: float = 44.0
+	var bar_y: float = h - bottom_bar_h + 6.0
+	var btn_h: float = 32.0
+	var cursor_x: float = w - 18.0
+	var gap: float = 6.0
+	var specs: Array[Array] = [
+		[_btn_auto_pouch, 84.0],
+		[_btn_fuse, 74.0],
+		[_btn_rotate, 68.0],
+		[_btn_store, 60.0],
+		[_btn_inspect, 52.0],
+	]
+	for sp: Array in specs:
+		var btn: Button = sp[0] as Button
+		var bw: float = float(sp[1])
+		if btn != null and btn.visible:
+			cursor_x -= bw
+			btn.position = Vector2(cursor_x, bar_y)
+			btn.size = Vector2(bw, btn_h)
+			cursor_x -= gap
 
 
 func _on_rotate_btn_pressed() -> void:
@@ -969,7 +1006,7 @@ func _draw_unified_utility_strip(w: float) -> void:
 			var fpr := Rect2(Vector2(fx0 + float(fi) * (fp_w + gap_f), strip_r.position.y + 3.0), Vector2(fp_w, 22.0))
 			UiThemeV2.draw_rounded_box(self, fpr, UiThemeV2.RARITY_LEGEND_BG, UiThemeV2.RARITY_LEGEND_BORDER, 7.0, 1.5)
 			UiThemeV2.draw_sparkle(self, Vector2(fpr.position.x + 10.0, fpr.get_center().y), 5.0, UiThemeV2.RARITY_LEGEND_BORDER)
-			var flabel: String = "%s · 2金催熟" % rname if show_f == 1 else rname
+			var flabel: String = ("%s · 战后融合" if battle_active else "%s · 2金催熟") % rname if show_f == 1 else rname
 			draw_string(f_bold, Vector2(fpr.position.x + 18.0, fpr.position.y + 15.5), flabel, HORIZONTAL_ALIGNMENT_LEFT, fpr.size.x - 22.0, 11, Color(0.45, 0.24, 0.04, 1.0))
 			_fusion_strip_rects.append({"rect": fpr, "index": fi})
 

@@ -387,7 +387,10 @@ func merge_items(source: V2Types.DishInstance, target: V2Types.DishInstance) -> 
 	remove_anywhere(source.uid)
 	target.star += 1
 	target.perm_dmg_bonus += source.perm_dmg_bonus
-	target.paid_cost = -1
+	if target.paid_cost > 0 and source.paid_cost > 0:
+		target.paid_cost = target.paid_cost + source.paid_cost
+	else:
+		target.paid_cost = -1
 	return true
 
 

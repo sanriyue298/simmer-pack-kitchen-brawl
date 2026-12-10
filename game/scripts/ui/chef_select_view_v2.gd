@@ -39,7 +39,7 @@ func bind(p_catalog: ItemCatalog, p_profile: MetaProfile, p_audio: AudioManagerV
 
 
 func refresh_view() -> void:
-	if profile != null and _selected_chef_id.is_empty():
+	if profile != null:
 		_selected_chef_id = profile.selected_chef_id
 	_layout_ui()
 	_refresh_buttons()

@@ -25,6 +25,7 @@ var interactive: bool = true
 
 # Live animation timers
 var _anim_time: float = 0.0
+var _idle_redraw_accum: float = 0.0
 var _fire_pop: float = 0.0
 var _fire_crit: bool = false
 var _stall_flash: float = 0.0
@@ -155,25 +156,31 @@ func get_launch_global_pos() -> Vector2:
 
 
 func _process(delta: float) -> void:
+	if not is_visible_in_tree():
+		return
 	_anim_time += delta
-	var needs_redraw: bool = false
+	var urgent_redraw: bool = false
 
 	if _fire_pop > 0.0:
 		_fire_pop = maxf(0.0, _fire_pop - delta * 3.6)
-		needs_redraw = true
+		urgent_redraw = true
 	if _stall_flash > 0.0:
 		_stall_flash = maxf(0.0, _stall_flash - delta * 2.4)
-		needs_redraw = true
+		urgent_redraw = true
 	if _stall_label_timer > 0.0:
 		_stall_label_timer = maxf(0.0, _stall_label_timer - delta)
-		needs_redraw = true
+		urgent_redraw = true
+
+	if urgent_redraw or battle_active:
+		queue_redraw()
+		return
 
 	var is_leg: bool = (dish_def != null and (dish_def.is_fusion or dish_def.rarity == V2Types.Rarity.LEGENDARY))
-	if is_leg or highlight_fusion_gold or is_selected or highlight_star_target or battle_active:
-		needs_redraw = true
-
-	if needs_redraw:
-		queue_redraw()
+	if is_leg or highlight_fusion_gold or is_selected or highlight_star_target:
+		_idle_redraw_accum += delta
+		if _idle_redraw_accum >= 0.055:
+			_idle_redraw_accum = 0.0
+			queue_redraw()
 
 
 func _gui_input(event: InputEvent) -> void:

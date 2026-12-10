@@ -104,6 +104,13 @@ func open_exit_confirm_modal() -> void:
 	queue_redraw()
 
 
+func open_confirm_new_run_modal() -> void:
+	_modal_mode = "confirm_new_run"
+	_layout_controls()
+	_refresh_button_states()
+	queue_redraw()
+
+
 func has_open_modal() -> bool:
 	return not _modal_mode.is_empty()
 
@@ -542,6 +549,13 @@ func _gui_input(event: InputEvent) -> void:
 	if not visible:
 		return
 	if not _modal_mode.is_empty():
+		if event is InputEventMouseButton:
+			var mb_m: InputEventMouseButton = event as InputEventMouseButton
+			if mb_m.pressed and mb_m.button_index == MOUSE_BUTTON_LEFT and not _modal_card_rect.has_point(mb_m.position):
+				if audio != null:
+					audio.play_ui_click()
+				close_modals()
+				accept_event()
 		return
 	if event is InputEventMouseMotion:
 		var mm: InputEventMouseMotion = event as InputEventMouseMotion
@@ -717,7 +731,7 @@ func _draw_hero_banner(w: float, f_bold: Font, f_reg: Font) -> void:
 	draw_string(
 		f_bold,
 		Vector2(banner.position.x, banner.position.y + 118.0),
-		"厨王背包乱斗 · SIMMER PACK",
+		"治愈系料理背包自走棋 · SIMMER PACK",
 		HORIZONTAL_ALIGNMENT_CENTER, banner.size.x, 18, UiThemeV2.COCOA_MID
 	)
 
@@ -987,7 +1001,7 @@ func _draw_modal_overlay(w: float, h: float, f_bold: Font, f_reg: Font) -> void:
 		var hdr_ex := Rect2(_modal_card_rect.position, Vector2(_modal_card_rect.size.x, 66.0))
 		UiThemeV2.draw_rounded_box(self, hdr_ex, UiThemeV2.CREAM_WARM, UiThemeV2.COCOA_DARK, 20.0, 2.5)
 		draw_string(f_bold, Vector2(hdr_ex.position.x, hdr_ex.position.y + 42.0), "退出咕嘟便当", HORIZONTAL_ALIGNMENT_CENTER, hdr_ex.size.x, 23, UiThemeV2.COCOA_DARK)
-		UiThemeV2.draw_cjk_multiline(self, f_reg, Vector2(_modal_card_rect.position.x + 32.0, _modal_card_rect.position.y + 126.0), "您的进度与断点已自动保存，确认要退出游戏吗？", HORIZONTAL_ALIGNMENT_CENTER, _modal_card_rect.size.x - 64.0, 17, 3, UiThemeV2.COCOA_DARK)
+		UiThemeV2.draw_cjk_multiline(self, f_reg, Vector2(_modal_card_rect.position.x + 32.0, _modal_card_rect.position.y + 126.0), UiThemeV2.strip_emojis("您的进度与断点已自动保存，确认要退出游戏吗?"), HORIZONTAL_ALIGNMENT_CENTER, _modal_card_rect.size.x - 64.0, 17, 3, UiThemeV2.COCOA_DARK)
 
 	elif _modal_mode == "update_notes":
 		var hdr_up := Rect2(_modal_card_rect.position, Vector2(_modal_card_rect.size.x, 68.0))

@@ -5,17 +5,24 @@ signal option_chosen(option_index: int)
 
 var run_state: RunStateV2 = null
 var event_def: V2Types.KitchenEventDef = null
+var audio: AudioManagerV2 = null
 
 var _card_rect: Rect2 = Rect2()
 var _option_rects: Array[Rect2] = []
 var _hovered_idx: int = -1
 var _open_progress: float = 0.0
+var _deny_toast: String = ""
+var _deny_timer: float = 0.0
 
 
 func _ready() -> void:
 	visible = false
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	theme = UiThemeV2.get_theme()
+
+
+func set_audio_manager(p_audio: AudioManagerV2) -> void:
+	audio = p_audio
 
 
 func _notification(what: int) -> void:
@@ -28,6 +35,8 @@ func open_event(p_run_state: RunStateV2, p_event: V2Types.KitchenEventDef) -> vo
 	event_def = p_event
 	_hovered_idx = -1
 	_open_progress = 0.0
+	_deny_toast = ""
+	_deny_timer = 0.0
 	visible = (event_def != null)
 	_layout_modal()
 	queue_redraw()
@@ -57,8 +66,16 @@ func _layout_modal() -> void:
 func _process(delta: float) -> void:
 	if not visible:
 		return
+	var dirty: bool = false
 	if _open_progress < 1.0:
 		_open_progress = minf(1.0, _open_progress + delta * 3.5)
+		dirty = true
+	if _deny_timer > 0.0:
+		_deny_timer = maxf(0.0, _deny_timer - delta)
+		if _deny_timer <= 0.0:
+			_deny_toast = ""
+		dirty = true
+	if dirty:
 		queue_redraw()
 
 
@@ -82,6 +99,11 @@ func _gui_input(event: InputEvent) -> void:
 				if _option_rects[i].has_point(mb.position):
 					var opt: V2Types.KitchenEventOption = event_def.options[i]
 					if opt.gold_cost > 0 and run_state != null and run_state.gold < opt.gold_cost:
+						if audio != null:
+							audio.play_error()
+						_deny_toast = "金币不足！该选项需要 %d 金（当前 %d 金）" % [opt.gold_cost, run_state.gold]
+						_deny_timer = 2.0
+						queue_redraw()
 						accept_event()
 						return
 					option_chosen.emit(i)
@@ -136,7 +158,7 @@ func _draw() -> void:
 	# Story + Current Resource Strip
 	var story_r := Rect2(Vector2(x0, y0 + 92.0), Vector2(cw, 108.0))
 	UiThemeV2.draw_rounded_box(self, story_r, UiThemeV2.CREAM_CARD, UiThemeV2.WOOD_LIGHT, 14.0, 1.8)
-	UiThemeV2.draw_cjk_multiline(self, f_reg, Vector2(x0 + 16.0, story_r.position.y + 26.0), event_def.story, HORIZONTAL_ALIGNMENT_LEFT, cw - 32.0, 15, 3, UiThemeV2.COCOA_DARK)
+	UiThemeV2.draw_cjk_multiline(self, f_reg, Vector2(x0 + 16.0, story_r.position.y + 26.0), UiThemeV2.strip_emojis(event_def.story), HORIZONTAL_ALIGNMENT_LEFT, cw - 32.0, 15, 3, UiThemeV2.COCOA_DARK)
 	if run_state != null:
 		var res_str: String = "当前状态：金币 %d 金 · 口碑红心 %d/%d · 便当格 %d/30" % [
 			run_state.gold,
@@ -167,5 +189,11 @@ func _draw() -> void:
 		var cta := Rect2(Vector2(rr.end.x - 86.0, rr.get_center().y - 22.0), Vector2(72.0, 44.0))
 		UiThemeV2.draw_rounded_box(self, cta, UiThemeV2.COL_SUCCESS if is_h else (UiThemeV2.COL_BAKERY if affordable else Color(0.78, 0.72, 0.65, 0.9)), UiThemeV2.COCOA_DARK, 12.0, 2.0)
 		draw_string(f_bold, Vector2(cta.position.x, cta.position.y + 28.0), "选择" if affordable else "不足", HORIZONTAL_ALIGNMENT_CENTER, cta.size.x, 15, UiThemeV2.CREAM_BG)
+
+	if _deny_timer > 0.0 and not _deny_toast.is_empty():
+		var toast_a: float = clampf(_deny_timer * 2.0, 0.0, 1.0)
+		var toast_r := Rect2(Vector2(x0 + 20.0, _card_rect.end.y - 34.0), Vector2(cw - 40.0, 26.0))
+		UiThemeV2.draw_rounded_box(self, toast_r, Color(0.86, 0.24, 0.22, 0.94 * toast_a), Color(1.0, 0.92, 0.80, 0.9 * toast_a), 10.0, 1.5)
+		draw_string(f_bold, Vector2(toast_r.position.x + 8.0, toast_r.position.y + 18.0), _deny_toast, HORIZONTAL_ALIGNMENT_CENTER, toast_r.size.x - 16.0, 12, Color(1.0, 0.98, 0.93, toast_a))
 
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

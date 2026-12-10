@@ -403,6 +403,8 @@ func record_run_settlement(run_state: RunStateV2, is_victory_milestone: bool, is
 		if not run_state.run_recorded:
 			run_state.run_recorded = true
 			total_runs += 1
+		# Clear pre-Stage-10 checkpoint immediately so force-quitting on the Victory modal cannot re-farm Stage 10 stars
+		active_run = {}
 
 	if persist:
 		save_profile()

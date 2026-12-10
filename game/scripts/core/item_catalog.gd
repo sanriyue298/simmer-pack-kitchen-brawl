@@ -669,7 +669,7 @@ func _register_events() -> void:
 			"id": "michelin_bet",
 			"title": "米其林暗访赌局",
 			"subtitle": "高风险换高回报",
-			"story": "戴着高帽的神秘评审向你下战书：敢不敢接下加量订单，赢下额外主厨秘技？",
+			"story": "戴着高帽的神秘评审向你下战书：敢不敢接下加量订单，赢下额外主厨秘技?",
 			"accent": "spice",
 			"options": [
 				{"id": "accept_bet", "title": "接下加量赌约！", "desc": "下一关食客饱食度 +25%，但你立刻额外进入一次【主厨秘技 3 选 1】！", "tag": "立刻选秘技", "cost": 0},

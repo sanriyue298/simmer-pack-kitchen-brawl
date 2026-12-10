@@ -210,6 +210,7 @@ func _build_ui() -> void:
 	# 4b. Lightweight Interactive 4-Step First-Run Tutorial Coachmark
 	_tutorial_overlay = TutorialOverlayV2.new()
 	_tutorial_overlay.z_index = 38
+	_tutorial_overlay.set_audio_manager(_audio)
 	_tutorial_overlay.tutorial_finished.connect(_on_tutorial_finished)
 	add_child(_tutorial_overlay)
 
@@ -227,6 +228,7 @@ func _build_ui() -> void:
 	# 5b. Kitchen Adventure Event Modal (3-Choose-1)
 	_event_modal = EventModalV2.new()
 	_event_modal.z_index = 42
+	_event_modal.set_audio_manager(_audio)
 	_event_modal.option_chosen.connect(_on_event_option_chosen)
 	add_child(_event_modal)
 
@@ -254,7 +256,7 @@ func _build_ui() -> void:
 	_chef_select_view.bind(catalog, meta_profile, _audio)
 	_chef_select_view.back_requested.connect(func() -> void: _show_screen(AppScreen.LOBBY))
 	_chef_select_view.chef_selected.connect(_on_meta_chef_selected)
-	_chef_select_view.start_with_chef_requested.connect(_on_lobby_start_new_run)
+	_chef_select_view.start_with_chef_requested.connect(_on_chef_select_start_requested)
 	add_child(_chef_select_view)
 
 	_codex_view = CodexViewV2.new()
@@ -295,7 +297,7 @@ func _handle_android_back_request() -> void:
 				_audio.play_ui_click()
 			_show_screen(AppScreen.LOBBY)
 		AppScreen.GAMEPLAY:
-			if battle_running:
+			if battle_running or _post_battle_delay > 0.0:
 				return
 			if _recap_modal != null and _recap_modal.visible:
 				return
@@ -459,6 +461,17 @@ func _on_lobby_start_new_run(chef_id: String) -> void:
 	_start_new_run(chef_id, 0)
 
 
+func _on_chef_select_start_requested(chef_id: String) -> void:
+	if meta_profile != null:
+		meta_profile.set_selected_chef(chef_id, true)
+		if meta_profile.has_active_run():
+			_show_screen(AppScreen.LOBBY)
+			if _lobby_view != null:
+				_lobby_view.open_confirm_new_run_modal()
+			return
+	_on_lobby_start_new_run(chef_id)
+
+
 func _on_lobby_continue_run() -> void:
 	if meta_profile == null or not meta_profile.has_active_run():
 		return
@@ -505,7 +518,7 @@ func _on_lobby_reset_profile() -> void:
 
 
 func _on_board_lobby_requested() -> void:
-	if battle_running:
+	if battle_running or _post_battle_delay > 0.0:
 		return
 	if _audio != null:
 		_audio.play_ui_click()
@@ -650,7 +663,7 @@ func _input(event: InputEvent) -> void:
 		return
 	if _inspector_popup != null and _inspector_popup.visible:
 		return
-	if battle_running:
+	if battle_running or _post_battle_delay > 0.0:
 		return
 
 	if event is InputEventKey:
@@ -718,6 +731,14 @@ func _begin_drag(mode: String, inst: V2Types.DishInstance, def: V2Types.DishDef,
 	_update_active_drag(global_pos)
 
 
+func _get_active_drag_star() -> int:
+	if _drag_inst != null:
+		return clampi(_drag_inst.star, 1, V2Types.MAX_STAR)
+	if _drag_mode == "offer" and run_state != null and _drag_offer_idx >= 0 and _drag_offer_idx < run_state.shop_offers.size():
+		return clampi(int(run_state.shop_offers[_drag_offer_idx].get("star", 1)), 1, V2Types.MAX_STAR)
+	return 1
+
+
 func _rotate_active_drag() -> void:
 	if _drag_mode.is_empty() or _drag_def == null:
 		return
@@ -728,7 +749,7 @@ func _rotate_active_drag() -> void:
 		var tmp := V2Types.DishInstance.new()
 		tmp.uid = _drag_inst.uid if _drag_inst != null else -999
 		tmp.dish_id = _drag_def.id
-		tmp.star = _drag_inst.star if _drag_inst != null else 1
+		tmp.star = _get_active_drag_star()
 		tmp.rotation = _drag_rot
 		_drag_floating_tile.setup(tmp, _drag_def, catalog, _board.cell_px if _board != null else 72.0)
 	_update_active_drag(get_global_mouse_position())
@@ -745,7 +766,7 @@ func _update_active_drag(global_pos: Vector2) -> void:
 	var ignore_uid: int = _drag_inst.uid if (_drag_mode == "board" and _drag_inst != null) else -1
 	if _board != null:
 		if _board.is_global_point_in_grid(global_pos):
-			_board.update_drag_preview(_drag_inst, _drag_def, _drag_rot, global_pos, ignore_uid)
+			_board.update_drag_preview(_drag_inst, _drag_def, _drag_rot, global_pos, ignore_uid, _get_active_drag_star())
 		else:
 			_board.clear_drag_preview()
 			if _drag_mode == "board" and _drag_inst != null:

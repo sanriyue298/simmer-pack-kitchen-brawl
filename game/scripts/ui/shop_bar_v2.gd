@@ -215,6 +215,8 @@ func _refresh_buttons() -> void:
 
 
 func _process(delta: float) -> void:
+	if not is_visible_in_tree():
+		return
 	_anim_time += delta
 	if _drag_in_progress:
 		queue_redraw()
@@ -274,10 +276,12 @@ func _gui_input(event: InputEvent) -> void:
 					return
 		else:
 			if not _press_dragged:
-				if _press_kind == "offer" and _press_idx >= 0:
-					offer_buy_requested.emit(_press_idx)
-				elif _press_kind == "storage" and _press_uid >= 0:
-					storage_dish_clicked.emit(_press_uid)
+				if _press_kind == "offer" and _press_idx >= 0 and _press_idx < _offer_rects.size():
+					if _offer_rects[_press_idx].has_point(mb.position):
+						offer_buy_requested.emit(_press_idx)
+				elif _press_kind == "storage" and _press_uid >= 0 and _press_idx >= 0 and _press_idx < _storage_rects.size():
+					if _storage_rects[_press_idx].has_point(mb.position):
+						storage_dish_clicked.emit(_press_uid)
 			_press_kind = ""
 			_press_idx = -1
 			_press_uid = -1
@@ -474,13 +478,11 @@ func _draw_shop_offers() -> void:
 		var bw: float = 3.0 if (locked or offer_star >= 2 or rarity >= V2Types.Rarity.EPIC) else 2.0
 		UiThemeV2.draw_rounded_box(self, Rect2(r.position + Vector2(0.0, 3.0), r.size), card_border.darkened(0.24), Color(0, 0, 0, 0), 14.0, 0.0)
 		UiThemeV2.draw_rounded_box(self, r, bg_c, card_border, 14.0, bw)
-		# Crisp creamy top gloss
-		UiThemeV2.draw_rounded_box(self, Rect2(Vector2(r.position.x + 10.0, r.position.y + 3.0), Vector2(r.size.x - 20.0, 4.0)), Color(1.0, 1.0, 1.0, 0.50), Color(0, 0, 0, 0), 2.5, 0.0)
-
-		# Subtle top header band by archetype or pouch cell color
+		# Subtle top header band by archetype or pouch cell color + delicate creamy top gloss
 		var band_col: Color = UiThemeV2.get_cell_accent(pouch_def.cell_kind) if pouch_def != null else UiThemeV2.get_archetype_color(arch)
-		var band_r := Rect2(Vector2(r.position.x + 8.0, r.position.y + 3.0), Vector2(r.size.x - 16.0, 4.0))
-		draw_rect(band_r, Color(band_col.r, band_col.g, band_col.b, 0.78), true)
+		var band_r := Rect2(Vector2(r.position.x + 8.0, r.position.y + 3.0), Vector2(r.size.x - 16.0, 4.5))
+		UiThemeV2.draw_rounded_box(self, band_r, Color(band_col.r, band_col.g, band_col.b, 0.82), Color(0, 0, 0, 0), 2.5, 0.0)
+		UiThemeV2.draw_rounded_box(self, Rect2(Vector2(r.position.x + 12.0, r.position.y + 8.5), Vector2(r.size.x - 24.0, 3.0)), Color(1.0, 1.0, 1.0, 0.45), Color(0, 0, 0, 0), 2.0, 0.0)
 
 		# Responsive vertical layout inside offer card (adapts cleanly to notch/safe-area heights)
 		var price_h: float = 26.0
@@ -493,10 +495,10 @@ func _draw_shop_offers() -> void:
 		var art_center := Vector2(r.get_center().x, art_top + art_h * 0.5)
 		if pouch_def != null:
 			_draw_pouch_preview_art(art_center, pouch_def)
-			# Dedicated pouch tag
-			var ptag := Rect2(Vector2(r.position.x + 36.0, r.position.y + 10.0), Vector2(60.0, 18.0))
-			UiThemeV2.draw_rounded_box(self, ptag, UiThemeV2.WOOD_DARK, UiThemeV2.COCOA_DARK, 7.0, 1.2)
-			draw_string(f_bold, Vector2(ptag.position.x, ptag.position.y + 13.5), "格子袋", HORIZONTAL_ALIGNMENT_CENTER, ptag.size.x, 10, UiThemeV2.CREAM_BG)
+			# Dedicated pouch tag (shifts below lock icon when 50% OFF badge occupies top-right!)
+			var ptag := Rect2(Vector2(r.position.x + 5.0, r.position.y + 37.0), Vector2(48.0, 17.0)) if on_sale else Rect2(Vector2(r.position.x + 36.0, r.position.y + 10.0), Vector2(54.0, 18.0))
+			UiThemeV2.draw_rounded_box(self, ptag, UiThemeV2.WOOD_DARK, UiThemeV2.COCOA_DARK, 6.5, 1.2)
+			draw_string(f_bold, Vector2(ptag.position.x, ptag.position.y + (12.5 if on_sale else 13.5)), "格子袋", HORIZONTAL_ALIGNMENT_CENTER, ptag.size.x, 9 if on_sale else 10, UiThemeV2.CREAM_BG)
 		elif dish_def != null:
 			if offer_star >= 2:
 				draw_circle(art_center, 34.0, Color(1.0, 0.86, 0.28, 0.34))

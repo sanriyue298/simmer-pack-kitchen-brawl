@@ -82,6 +82,7 @@ var _ticker_text: String = "备战就绪 · 点击下方「开餐！」开始实
 
 # Character animation & screen shake states
 var _anim_time: float = 0.0
+var _idle_redraw_accum: float = 0.0
 var _shake_mag: float = 0.0
 var _shake_offset: Vector2 = Vector2.ZERO
 
@@ -655,6 +656,8 @@ func _refresh_speed_button() -> void:
 
 
 func _process(delta: float) -> void:
+	if not is_visible_in_tree():
+		return
 	var vis_dt: float = delta * (1.35 if speed_multiplier >= 1.5 else 1.0)
 	_anim_time += delta
 
@@ -708,9 +711,27 @@ func _process(delta: float) -> void:
 
 	_step_vfx(vis_dt)
 	_update_customer_sprite_transform()
-	queue_redraw()
-	if _vfx_layer != null:
-		_vfx_layer.queue_redraw()
+
+	var has_active_vfx: bool = (
+		battle_active
+		or not _projectiles.is_empty()
+		or not _particles.is_empty()
+		or not _rings.is_empty()
+		or not _floaters.is_empty()
+		or _shake_mag > 0.0
+		or _banner_timer > 0.0
+		or _chef_hit_flash > 0.0
+		or _cust_hit_flash > 0.0
+	)
+	if has_active_vfx:
+		queue_redraw()
+		if _vfx_layer != null:
+			_vfx_layer.queue_redraw()
+	else:
+		_idle_redraw_accum += delta
+		if _idle_redraw_accum >= 0.055:
+			_idle_redraw_accum = 0.0
+			queue_redraw()
 
 
 func _update_customer_sprite_transform() -> void:
@@ -1086,7 +1107,11 @@ func _draw_top_hud_bar(w: float) -> void:
 	var asc_prefix: String = "%d★" % ascension_level if ascension_level > 0 else ""
 	var stage_label: String = "%s第%d关·%s" % [asc_prefix, stage_num, cust_name]
 	var text_w: float = st_rect.size.x - (58.0 if is_boss else 16.0)
-	var st_font_sz: int = 13 if (is_boss and ascension_level > 0) else 15
+	var st_font_sz: int = 15
+	if is_boss:
+		st_font_sz = 12 if stage_label.length() >= 11 else (13 if stage_label.length() >= 9 else 14)
+	elif stage_label.length() >= 12:
+		st_font_sz = 13
 	draw_string(
 		f_bold,
 		Vector2(st_rect.position.x + 10.0, st_rect.position.y + 25.5),
@@ -1101,11 +1126,12 @@ func _draw_top_hud_bar(w: float) -> void:
 		UiThemeV2.draw_rounded_box(self, b_pill, UiThemeV2.COL_CRIT_RED, UiThemeV2.COCOA_DARK, 8.0, 1.5)
 		draw_string(f_bold, Vector2(b_pill.position.x, b_pill.position.y + 16.5), "BOSS", HORIZONTAL_ALIGNMENT_CENTER, b_pill.size.x, 11, UiThemeV2.CREAM_BG)
 
-	# 5 Hearts Reputation Pill (soft layered surface, reduced border clutter)
+	# 5 Hearts Reputation Pill (centered for 3/4/5 max hearts on all Ascension tiers)
 	var hr_rect := Rect2(Vector2(228.0, 10.0), Vector2(138.0, 40.0))
 	UiThemeV2.draw_soft_pill(self, hr_rect, Color(1.0, 0.976, 0.935, 0.96), Color(0.66, 0.50, 0.36, 0.55), 14.0, true)
 	var heart_step: float = 24.5
-	var start_hx: float = hr_rect.position.x + 20.0
+	var total_hw: float = float(maxi(0, max_hearts - 1)) * heart_step
+	var start_hx: float = hr_rect.get_center().x - total_hw * 0.5
 	var hy: float = hr_rect.position.y + 21.0
 	for i: int in range(max_hearts):
 		var filled: bool = (i < hearts_left)

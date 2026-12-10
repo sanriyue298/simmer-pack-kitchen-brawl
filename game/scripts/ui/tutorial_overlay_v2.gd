@@ -28,10 +28,15 @@ const STEPS: Array[Dictionary] = [
 
 var active: bool = false
 var step_index: int = 0
+var audio: AudioManagerV2 = null
 
 var _card_rect: Rect2 = Rect2()
 var _btn_next: Button = null
 var _btn_skip: Button = null
+
+
+func set_audio_manager(p_audio: AudioManagerV2) -> void:
+	audio = p_audio
 
 
 func _ready() -> void:
@@ -82,6 +87,8 @@ func close_tutorial() -> void:
 
 
 func _on_next_pressed() -> void:
+	if audio != null:
+		audio.play_ui_click()
 	step_index += 1
 	if step_index >= STEPS.size():
 		close_tutorial()
@@ -93,6 +100,8 @@ func _on_next_pressed() -> void:
 
 
 func _on_skip_pressed() -> void:
+	if audio != null:
+		audio.play_ui_click()
 	close_tutorial()
 	tutorial_finished.emit()
 
@@ -101,9 +110,9 @@ func _layout_card() -> void:
 	var w: float = maxf(360.0, size.x)
 	var h: float = maxf(640.0, size.y)
 	var cw: float = minf(668.0, w - 28.0)
-	var ch: float = 116.0
+	var ch: float = 112.0
 	var anchor: String = str(STEPS[clampi(step_index, 0, STEPS.size() - 1)].get("anchor", "top"))
-	var cy: float = 60.0 if anchor == "top" else (h - ch - 24.0)
+	var cy: float = 56.0 if anchor == "top" else (h - ch - 14.0)
 	_card_rect = Rect2(Vector2((w - cw) * 0.5, cy), Vector2(cw, ch))
 
 	if _btn_skip != null:

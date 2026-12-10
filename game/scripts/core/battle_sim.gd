@@ -590,6 +590,13 @@ func _apply_tasty_damage(
 	var ev := _make_event(kind, source_uid, dish_id, amount, is_crit, note)
 	out_events.append(ev)
 
+	if customer_hunger >= customer_target and not finished:
+		won = true
+		finished = true
+		var win_ev := _make_event("victory", source_uid, dish_id, 0.0, false, "食客幸福爆表！")
+		out_events.append(win_ev)
+		return ev
+
 	# Boss skill: royal_chill (reflects 1 Chill every 3rd [or 2nd at 3★+] dish hit while shield holds)
 	if hit_shield and kind == "dish_trigger" and customer != null and customer.boss_skill_id == "royal_chill" and not finished:
 		_boss_shield_hit_counter += 1
@@ -603,7 +610,7 @@ func _apply_tasty_damage(
 			bev.status_delta = 1
 			out_events.append(bev)
 
-	# Boss 50% Hunger Phase Skills: dragon_roar & final_feast
+	# Boss 50% Hunger Phase Skills: dragon_roar & final_feast (only while Boss is still alive)
 	if not boss_phase2_active and not finished and customer != null and customer_hunger >= customer_target * 0.50:
 		if customer.boss_skill_id == "dragon_roar":
 			boss_phase2_active = true
@@ -634,11 +641,6 @@ func _apply_tasty_damage(
 			p2ev.shield = p2_sh
 			out_events.append(p2ev)
 
-	if customer_hunger >= customer_target and not finished:
-		won = true
-		finished = true
-		var win_ev := _make_event("victory", source_uid, dish_id, 0.0, false, "食客幸福爆表！")
-		out_events.append(win_ev)
 	return ev
 
 
@@ -658,9 +660,9 @@ func _execute_chef_ultimate(out_events: Array[V2Types.BattleEvent]) -> void:
 			chill_stacks = 0
 			frozen_uids.clear()
 			_bobo_free_stam_timer = 3.8
-			_add_heat(6, out_events)
 			var uev := _make_event("chef_ultimate", -1, "mini_stove", 0.0, true, "波波必杀 · 炽焰爆炒! 3.8s零耗火候")
 			out_events.append(uev)
+			_add_heat(6, out_events)
 			var per_ball: float = (34.0 + float(stg) * 11.0) * f_mult
 			for _k: int in range(3):
 				if finished:
