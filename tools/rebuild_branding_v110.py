@@ -216,11 +216,12 @@ def build_all() -> None:
         splash.alpha_composite(sh, (pos[0], pos[1] + 8))
         splash.alpha_composite(im_d, pos)
 
-    # Three NEW hand-painted watercolor Chefs — Lulu (left), Afu (right), Bobo (center hero!)
+    # Four hand-painted watercolor Chefs — Lulu, Bobo, Ajiao, Afu in a lively warm arc!
     chef_specs = [
-        ("lulu", 206, (176, 468), (248, 212, 224, 255), (226, 108, 144, 255)),
-        ("afu", 206, (544, 468), (255, 238, 196, 255), (228, 162, 34, 255)),
-        ("bobo", 252, (360, 428), (255, 232, 200, 255), (232, 126, 52, 255)),
+        ("lulu", 180, (124, 484), (248, 212, 224, 255), (226, 108, 144, 255)),
+        ("afu", 180, (596, 484), (255, 238, 196, 255), (228, 162, 34, 255)),
+        ("bobo", 214, (274, 422), (255, 232, 200, 255), (232, 126, 52, 255)),
+        ("ajiao", 214, (446, 422), (255, 218, 210, 255), (216, 70, 56, 255)),
     ]
     d = ImageDraw.Draw(splash)
     for cid, csz, (cx_p, cy_p), fill_c, rim_c in chef_specs:
@@ -255,7 +256,7 @@ def build_all() -> None:
 
     # Subtle warm pill behind subtitle (generous side padding!)
     d.rounded_rectangle([126, 882, 594, 928], radius=23, fill=(255, 248, 234, 240), outline=(218, 166, 108, 220), width=3)
-    d.text((360, 905), "厨王背包乱斗 · SIMMER PACK", fill=COCOA_MID, font=f_sub, anchor="mm")
+    d.text((360, 905), "暖火手作便当屋 · SIMMER PACK", fill=COCOA_MID, font=f_sub, anchor="mm")
 
     # Minimal warm loading caption near lower third (cleanly above fade zone)
     d.text((360, 1046), "正在预热烤箱 · 备齐今日食材...", fill=COCOA_SOFT, font=f_tip, anchor="mm")

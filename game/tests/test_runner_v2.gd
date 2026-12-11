@@ -987,15 +987,15 @@ func _test_v110_fixes_mechanics_and_migration(catalog: ItemCatalog) -> void:
 				ev_ok_count += 1
 	_assert_eq(ev_ok_count, 8, "All 8 Kitchen Events resolve cleanly and survive EVENT_SELECT checkpoint save/load")
 
-	# 10. Config drift guard: renderer stays gl_compatibility & version is 1.1.0 (110)
+	# 10. Config drift guard: renderer stays gl_compatibility & version is 2.0.0 (200)
 	var proj_txt: String = FileAccess.get_file_as_string(ProjectSettings.globalize_path("res://project.godot"))
-	_assert_true(proj_txt.contains('config/version="1.1.0"'), "project.godot config/version == 1.1.0")
+	_assert_true(proj_txt.contains('config/version="2.0.0"'), "project.godot config/version == 2.0.0")
 	_assert_true(proj_txt.contains('rendering_method="gl_compatibility"'), "project.godot keeps gl_compatibility renderer")
 	var ep_local: String = ProjectSettings.globalize_path("res://export_presets.cfg")
 	if FileAccess.file_exists(ep_local):
 		var ep_local_txt: String = FileAccess.get_file_as_string(ep_local)
-		_assert_true(ep_local_txt.contains("version/code=110"), "export_presets.cfg bumps version/code=110")
-		_assert_true(ep_local_txt.contains('version/name="1.1.0"'), "export_presets.cfg bumps version/name=1.1.0")
+		_assert_true(ep_local_txt.contains("version/code=200"), "export_presets.cfg bumps version/code=200")
+		_assert_true(ep_local_txt.contains('version/name="2.0.0"'), "export_presets.cfg bumps version/name=2.0.0")
 
 	# 11. Multi-Ascension monotonic difficulty curve (0★, 1★, 3★, 5★ — 30 runs each across 3 chefs)
 	var asc_levels: Array[int] = [0, 1, 3, 5]
@@ -1425,5 +1425,15 @@ func _test_v200_phase2_innovations_and_migration(catalog: ItemCatalog) -> void:
 	if FileAccess.file_exists("user://test_meta_v200_mig.json"):
 		DirAccess.remove_absolute(abs_p)
 
-	print("[11/11] v2.0.0 Alpha Phase 2 Ajiao, Relay, Garnish, Synergies, Bounty & Migration done (%d passed, %d failed)" % [_passed, _failed])
+	# 6. Phase 3 UI overhaul sanity: DishInspectorPopup SYNERGIES mode & ChefSelectViewV2 4-chef showcase
+	var pop := DishInspectorPopup.new()
+	pop.open_course_synergies(sg.compute_course_synergies())
+	_assert_eq(pop.mode, DishInspectorPopup.Mode.SYNERGIES, "DishInspectorPopup opens Course Synergies mode cleanly")
+	pop.free()
+	var csv := ChefSelectViewV2.new()
+	csv.bind(catalog, mp, null)
+	_assert_true(csv._dock_rects.size() == 4, "ChefSelectViewV2 lays out 4-chef dock selector")
+	csv.free()
+
+	print("[11/11] v2.0.0 Alpha Phase 2+3 Ajiao, Relay, Garnish, Synergies, Bounty, UI Overhaul & Migration done (%d passed, %d failed)" % [_passed, _failed])
 

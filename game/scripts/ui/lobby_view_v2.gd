@@ -177,7 +177,7 @@ func _build_controls() -> void:
 	add_child(_btn_reset_all)
 
 	_btn_changelog = Button.new()
-	_btn_changelog.text = "更新公告 (v1.1.0)"
+	_btn_changelog.text = "更新公告 (v2.0.0)"
 	_btn_changelog.focus_mode = Control.FOCUS_NONE
 	_btn_changelog.add_theme_font_size_override("font_size", 15)
 	_btn_changelog.pressed.connect(func() -> void:
@@ -682,86 +682,102 @@ func _draw() -> void:
 	_draw_ascension_selector(f_bold, f_reg)
 	_draw_nav_grid(f_bold, f_reg)
 
-	# Footer
-	var footer_txt: String = "咕嘟便当 v%s · 竖屏实时料理自走棋 · 进度与断点自动保存" % MetaProfile.CURRENT_APP_VERSION
-	draw_string(f_reg, Vector2(20.0, h - 22.0), footer_txt, HORIZONTAL_ALIGNMENT_CENTER, w - 40.0, 13, UiThemeV2.COCOA_MID)
+	# Minimal discreet version stamp tucked at bottom-right (no robotic tagline footer!)
+	draw_string(f_reg, Vector2(20.0, h - 14.0), "v%s" % MetaProfile.CURRENT_APP_VERSION, HORIZONTAL_ALIGNMENT_RIGHT, w - 40.0, 11, Color(0.455, 0.306, 0.220, 0.48))
 
 	if not _modal_mode.is_empty():
 		_draw_modal_overlay(w, h, f_bold, f_reg)
 
 
 func _draw_top_status_bar(w: float, f_bold: Font, _f_reg: Font) -> void:
+	# Handcrafted Bakery Awning Canopy along top edge (terracotta & cream scalloped stripes!)
+	var stripe_cnt: int = 12
+	var sw: float = ceilf(w / float(stripe_cnt))
+	for si: int in range(stripe_cnt):
+		var sc: Color = Color(0.84, 0.39, 0.24, 0.92) if (si % 2 == 0) else Color(0.996, 0.955, 0.885, 0.94)
+		draw_rect(Rect2(Vector2(float(si) * sw, 0.0), Vector2(sw + 1.0, 14.0)), sc, true)
+		draw_circle(Vector2(float(si) * sw + sw * 0.5, 14.0), sw * 0.42, sc)
+	draw_line(Vector2(0.0, 14.0), Vector2(w, 14.0), Color(0.30, 0.18, 0.12, 0.22), 2.0)
+
 	var pad_x: float = 24.0
-	var y: float = 22.0
-	var pill_h: float = 40.0
+	var y: float = 26.0
+	var pill_h: float = 38.0
 	var stars: int = profile.chef_stars if profile != null else 0
 	var best_st: int = profile.best_stage if profile != null else 0
 	var dish_cnt: int = profile.unlocked_dishes.size() if profile != null else 0
 	var fus_cnt: int = profile.unlocked_fusions.size() if profile != null else 0
 
-	# Left: Chef Stars
+	# Left: Chef Stars (dark cocoa walnut pill with gold rim)
 	var star_rect := Rect2(Vector2(pad_x, y), Vector2(174.0, pill_h))
-	UiThemeV2.draw_rounded_box(self, star_rect, Color(1.0, 0.955, 0.80, 0.96), UiThemeV2.RARITY_LEGEND_BORDER, 18.0, 2.5)
-	UiThemeV2.draw_star(self, Vector2(star_rect.position.x + 22.0, y + pill_h * 0.5), 11.0, UiThemeV2.COL_CRIT_GOLD, UiThemeV2.COCOA_DARK, true, 1.6)
-	draw_string(f_bold, Vector2(star_rect.position.x + 38.0, y + 27.0), "厨神星 %d" % stars, HORIZONTAL_ALIGNMENT_LEFT, 130.0, 18, UiThemeV2.COCOA_DARK)
+	UiThemeV2.draw_rounded_box(self, star_rect, Color(0.32, 0.20, 0.13, 0.94), UiThemeV2.RARITY_LEGEND_BORDER, 18.0, 2.2)
+	UiThemeV2.draw_star(self, Vector2(star_rect.position.x + 22.0, y + pill_h * 0.5), 10.5, UiThemeV2.COL_CRIT_GOLD, UiThemeV2.COCOA_DARK, true, 1.4)
+	draw_string(f_bold, Vector2(star_rect.position.x + 38.0, y + 25.5), "厨神星 %d" % stars, HORIZONTAL_ALIGNMENT_LEFT, 130.0, 17, UiThemeV2.COL_CRIT_GOLD)
 
 	# Middle: Best record
 	var mid_w: float = 212.0
 	var mid_rect := Rect2(Vector2((w - mid_w) * 0.5 - 10.0, y), Vector2(mid_w, pill_h))
-	UiThemeV2.draw_rounded_box(self, mid_rect, Color(0.996, 0.956, 0.894, 0.94), UiThemeV2.COCOA_DARK, 18.0, 2.0)
+	UiThemeV2.draw_soft_pill(self, mid_rect, Color(0.996, 0.962, 0.905, 0.94), Color(0.68, 0.52, 0.36, 0.55), 18.0, true)
 	var best_txt: String = "最高 第%d关 · %d连击" % [best_st, profile.best_combo if profile != null else 0] if best_st > 0 else "新店开张 · 待挑战"
-	draw_string(f_bold, Vector2(mid_rect.position.x + 6.0, y + 26.0), best_txt, HORIZONTAL_ALIGNMENT_CENTER, mid_w - 12.0, 15, UiThemeV2.COCOA_DARK)
+	draw_string(f_bold, Vector2(mid_rect.position.x + 6.0, y + 25.0), best_txt, HORIZONTAL_ALIGNMENT_CENTER, mid_w - 12.0, 14, UiThemeV2.COCOA_DARK)
 
 	# Right: Codex progress
 	var right_w: float = 228.0
 	var right_rect := Rect2(Vector2(w - pad_x - right_w, y), Vector2(right_w, pill_h))
-	UiThemeV2.draw_rounded_box(self, right_rect, Color(0.996, 0.956, 0.894, 0.94), UiThemeV2.COCOA_DARK, 18.0, 2.0)
-	draw_string(f_bold, Vector2(right_rect.position.x + 6.0, y + 26.0), "料理 %d/32 · 配方 %d/12" % [dish_cnt, fus_cnt], HORIZONTAL_ALIGNMENT_CENTER, right_w - 12.0, 15, UiThemeV2.COCOA_MID)
+	UiThemeV2.draw_soft_pill(self, right_rect, Color(0.996, 0.962, 0.905, 0.94), Color(0.68, 0.52, 0.36, 0.55), 18.0, true)
+	draw_string(f_bold, Vector2(right_rect.position.x + 6.0, y + 25.0), "料理 %d/32 · 配方 %d/12" % [dish_cnt, fus_cnt], HORIZONTAL_ALIGNMENT_CENTER, right_w - 12.0, 14, UiThemeV2.COCOA_MID)
 
 
 func _draw_hero_banner(w: float, f_bold: Font, f_reg: Font) -> void:
 	var pad_x: float = 28.0
 	var banner: Rect2 = _hero_banner_rect if _hero_banner_rect.size.y > 40.0 else Rect2(Vector2(pad_x, 82.0), Vector2(w - pad_x * 2.0, 212.0))
-	UiThemeV2.draw_rounded_box(self, Rect2(banner.position + Vector2(0.0, 5.0), banner.size), UiThemeV2.SHADOW_DEEP, Color(0, 0, 0, 0), 24.0, 0.0)
-	UiThemeV2.draw_rounded_box(self, banner, UiThemeV2.CREAM_CARD, UiThemeV2.COCOA_DARK, 24.0, 3.5)
-	UiThemeV2.draw_rounded_box(self, banner.grow(-8.0), Color(1.0, 0.976, 0.925, 0.95), UiThemeV2.RARITY_LEGEND_BORDER, 18.0, 2.0)
 
-	# Decorative dish thumbnails flanking the emblem
+	# Hanging brass chains anchoring the wooden shop signboard
+	for cx_chain: float in [banner.position.x + 74.0, banner.end.x - 74.0]:
+		draw_line(Vector2(cx_chain, banner.position.y - 16.0), Vector2(cx_chain, banner.position.y + 8.0), UiThemeV2.COCOA_DARK, 4.0, true)
+		draw_circle(Vector2(cx_chain, banner.position.y + 8.0), 5.0, UiThemeV2.RARITY_LEGEND_BORDER)
+
+	# Handcrafted Roasted-Walnut Wooden Signboard (breaks white-box fatigue!)
+	UiThemeV2.draw_rounded_box(self, Rect2(banner.position + Vector2(0.0, 6.0), banner.size), UiThemeV2.SHADOW_DEEP, Color(0, 0, 0, 0), 24.0, 0.0)
+	UiThemeV2.draw_rounded_box(self, banner, Color(0.35, 0.22, 0.14, 0.98), UiThemeV2.COCOA_DARK, 24.0, 3.5)
+	UiThemeV2.draw_tiled_texture(self, banner.grow(-6.0), UiThemeV2.TEX_WOOD_PATH, Color(0.72, 0.50, 0.32, 0.34))
+	UiThemeV2.draw_rounded_box(self, banner.grow(-9.0), Color(0.996, 0.964, 0.905, 0.96), UiThemeV2.RARITY_LEGEND_BORDER, 17.0, 2.2)
+
+	# Decorative dish medallions flanking the emblem
 	var deco_spots: Array[Vector2] = [
-		Vector2(banner.position.x + 56.0, banner.position.y + 66.0),
-		Vector2(banner.end.x - 56.0, banner.position.y + 66.0),
-		Vector2(banner.position.x + 68.0, banner.end.y - 68.0),
-		Vector2(banner.end.x - 68.0, banner.end.y - 68.0),
+		Vector2(banner.position.x + 58.0, banner.position.y + 66.0),
+		Vector2(banner.end.x - 58.0, banner.position.y + 66.0),
+		Vector2(banner.position.x + 70.0, banner.end.y - 68.0),
+		Vector2(banner.end.x - 70.0, banner.end.y - 68.0),
 	]
 	for i: int in range(mini(_hero_dish_tex.size(), deco_spots.size())):
 		var bob: float = sin(_anim_time * 2.2 + float(i) * 1.4) * 4.0
 		var c: Vector2 = deco_spots[i] + Vector2(0.0, bob)
-		draw_circle(c, 30.0, Color(1.0, 0.92, 0.78, 0.75))
-		draw_arc(c, 30.0, 0.0, TAU, 24, UiThemeV2.WOOD_MID, 2.0, true)
-		var dr := Rect2(c - Vector2(24.0, 24.0), Vector2(48.0, 48.0))
+		draw_circle(c, 29.0, Color(1.0, 0.91, 0.74, 0.85))
+		draw_arc(c, 29.0, 0.0, TAU, 24, UiThemeV2.WOOD_MID, 2.0, true)
+		var dr := Rect2(c - Vector2(23.0, 23.0), Vector2(46.0, 46.0))
 		draw_texture_rect(_hero_dish_tex[i], dr, false)
 
-	# Title & subtitle (embedded Source Han Serif Heavy storybook display title!)
+	# Title & warm atmospheric subtitle (no mechanical genre tags!)
 	var f_disp: Font = UiThemeV2.get_font_display()
 	UiThemeV2.draw_outlined_text(
 		self, f_disp,
-		Vector2(banner.position.x, banner.position.y + 82.0),
+		Vector2(banner.position.x, banner.position.y + 84.0),
 		"咕嘟便当",
-		HORIZONTAL_ALIGNMENT_CENTER, banner.size.x, 48,
+		HORIZONTAL_ALIGNMENT_CENTER, banner.size.x, 52,
 		UiThemeV2.COL_BAKERY, UiThemeV2.COCOA_DARK, 7
 	)
 	draw_string(
 		f_bold,
 		Vector2(banner.position.x, banner.position.y + 118.0),
-		"治愈系料理背包自走棋 · SIMMER PACK",
-		HORIZONTAL_ALIGNMENT_CENTER, banner.size.x, 18, UiThemeV2.COCOA_MID
+		"暖火手作便当屋 · SIMMER PACK",
+		HORIZONTAL_ALIGNMENT_CENTER, banner.size.x, 17, UiThemeV2.COCOA_MID
 	)
 
 	# Active global talent bonus strip
-	var bonus_rect := Rect2(Vector2(banner.position.x + 96.0, banner.end.y - 52.0), Vector2(banner.size.x - 192.0, 34.0))
-	UiThemeV2.draw_rounded_box(self, bonus_rect, Color(1.0, 0.94, 0.80, 0.95), UiThemeV2.WOOD_MID, 14.0, 1.8)
+	var bonus_rect := Rect2(Vector2(banner.position.x + 92.0, banner.end.y - 50.0), Vector2(banner.size.x - 184.0, 32.0))
+	UiThemeV2.draw_rounded_box(self, bonus_rect, Color(1.0, 0.935, 0.78, 0.96), UiThemeV2.RARITY_LEGEND_BORDER, 14.0, 1.6)
 	var b_txt: String = profile.get_active_bonus_summary() if profile != null else "尚未点亮天赋"
-	draw_string(f_reg, Vector2(bonus_rect.position.x + 8.0, bonus_rect.position.y + 23.0), b_txt, HORIZONTAL_ALIGNMENT_CENTER, bonus_rect.size.x - 16.0, 14, UiThemeV2.COCOA_DARK)
+	draw_string(f_reg, Vector2(bonus_rect.position.x + 8.0, bonus_rect.position.y + 21.5), b_txt, HORIZONTAL_ALIGNMENT_CENTER, bonus_rect.size.x - 16.0, 13, UiThemeV2.COCOA_DARK)
 
 
 func _draw_selected_chef_card(f_bold: Font, f_reg: Font) -> void:
@@ -770,9 +786,14 @@ func _draw_selected_chef_card(f_bold: Font, f_reg: Font) -> void:
 	var accent: Color = UiThemeV2.get_chef_color(cid)
 	var hovered: bool = (_hovered_nav == "chef_card")
 
-	var bg: Color = Color(1.0, 0.978, 0.935, 0.98) if hovered else Color(0.996, 0.955, 0.888, 0.96)
-	UiThemeV2.draw_rounded_box(self, Rect2(_chef_card_rect.position + Vector2(0.0, 4.0), _chef_card_rect.size), UiThemeV2.SHADOW_SOFT, Color(0, 0, 0, 0), 20.0, 0.0)
-	UiThemeV2.draw_rounded_box(self, _chef_card_rect, bg, accent if hovered else UiThemeV2.COCOA_DARK, 20.0, 3.0)
+	var bg := Color(
+		lerpf(0.996, accent.r, 0.10 if hovered else 0.06),
+		lerpf(0.960, accent.g, 0.10 if hovered else 0.06),
+		lerpf(0.900, accent.b, 0.10 if hovered else 0.06),
+		0.98
+	)
+	UiThemeV2.draw_rounded_box(self, Rect2(_chef_card_rect.position + Vector2(0.0, 5.0), _chef_card_rect.size), UiThemeV2.SHADOW_DEEP, Color(0, 0, 0, 0), 22.0, 0.0)
+	UiThemeV2.draw_rounded_box(self, _chef_card_rect, bg, accent if hovered else Color(accent.r, accent.g, accent.b, 0.65), 22.0, 2.6)
 
 	# Left accent ribbon
 	var strip := Rect2(_chef_card_rect.position + Vector2(10.0, 12.0), Vector2(8.0, _chef_card_rect.size.y - 24.0))
@@ -910,7 +931,7 @@ func _draw_nav_grid(f_bold: Font, f_reg: Font) -> void:
 		{
 			"key": "chef",
 			"title": "选主厨",
-			"sub": "3位流派主厨与初始阵型",
+			"sub": "4位风味主厨与初始阵型",
 			"badge": "当前：%s" % sel_name,
 			"accent": UiThemeV2.COL_BAKERY,
 			"highlight": false,
@@ -949,11 +970,13 @@ func _draw_nav_grid(f_bold: Font, f_reg: Font) -> void:
 		var accent: Color = c["accent"] as Color
 		var is_h: bool = (_hovered_nav == k)
 		var is_hi: bool = bool(c["highlight"])
-		var fill: Color = Color(1.0, 0.976, 0.925, 0.98) if is_h else UiThemeV2.CREAM_CARD
-		var border: Color = accent if (is_h or is_hi) else UiThemeV2.COCOA_DARK
+		var fill: Color = Color(1.0, 0.982, 0.936, 0.99) if is_h else Color(0.996, 0.968, 0.916, 0.96)
+		var border: Color = accent if (is_h or is_hi) else Color(0.66, 0.50, 0.36, 0.58)
 
-		UiThemeV2.draw_rounded_box(self, Rect2(rect.position + Vector2(0.0, 4.0), rect.size), UiThemeV2.SHADOW_SOFT, Color(0, 0, 0, 0), 20.0, 0.0)
-		UiThemeV2.draw_rounded_box(self, rect, fill, border, 20.0, 3.0)
+		UiThemeV2.draw_rounded_box(self, Rect2(rect.position + Vector2(0.0, 4.0), rect.size), UiThemeV2.SHADOW_SOFT, Color(0, 0, 0, 0), 18.0, 0.0)
+		UiThemeV2.draw_rounded_box(self, rect, fill, border, 18.0, 2.4 if (is_h or is_hi) else 1.6)
+		# Crisp colored top accent bar for instant visual identity
+		UiThemeV2.draw_rounded_box(self, Rect2(rect.position + Vector2(16.0, 4.0), Vector2(rect.size.x - 32.0, 4.5)), Color(accent.r, accent.g, accent.b, 0.85), Color(0, 0, 0, 0), 2.5, 0.0)
 
 		# Vector emblem circle on top-left
 		var ic := Vector2(rect.position.x + 48.0, rect.position.y + 52.0)
@@ -1038,7 +1061,7 @@ func _draw_modal_overlay(w: float, h: float, f_bold: Font, f_reg: Font) -> void:
 		var hdr_up := Rect2(_modal_card_rect.position, Vector2(_modal_card_rect.size.x, 68.0))
 		UiThemeV2.draw_rounded_box(self, hdr_up, UiThemeV2.RARITY_LEGEND_BORDER, UiThemeV2.COCOA_DARK, 20.0, 2.5)
 		draw_string(f_bold, Vector2(hdr_up.position.x, hdr_up.position.y + 43.0), "主厨更新黑板报 · v%s" % MetaProfile.CURRENT_APP_VERSION, HORIZONTAL_ALIGNMENT_CENTER, hdr_up.size.x, 23, UiThemeV2.COCOA_DARK)
-		var notes: String = "1. 【新增·主厨主动必杀技】战斗中充能满可一键释放大招（波波炽焰爆炒 / 露露圣霜甜盾 / 阿福金雨满堂），支持手动与自动释放切换！\n2. 【新增·难度阶梯与真 Boss 机制】4 大 Boss 实装专属技能（霜冻料理、龙息咆哮、冰盾反震、暴食二阶段），通关解锁 1★～5★ 米其林进阶挑战！\n3. 【新增·关间厨房奇遇】第 2/4/7 关后触发 8 大原创 3 选 1 奇遇事件，构筑更富变化！\n4. 【新增·实时详情与百科】点击料理/状态/秘技随时查实时加成面板与规则公式，首局支持 4 步轻引导。\n5. 【优化与修复】修复半价套利与无尽模式难度断崖、支持备菜满直接拖买上盘、原子存档防丢档并大幅降低安卓发热！"
+		var notes: String = "1. 【第4位主厨·阿椒与猛火铁板格】全新川湘辛香流主厨「阿椒」登场！自带 2 格猛火铁板与必杀「红油爆锅」（2×辛香爆发不消层），老存档无损自动升级！\n2. 【锅气传导热链流水线】多款厨具与传说料理新增方向传导箭头，触发时向箭头格传递暖金热浪推进冷却，可构筑环形加速永动机！\n3. 【7种不占格调味瓶】商店专属位、奇遇与悬赏新增调味瓶，直接拖到料理上撒粉附魔（最多2枚，合成与融合可继承）！\n4. 【5大套餐羁绊 + 食客悬赏订单】凑齐烘焙坊/下午茶/川湘宴/满汉全席/主厨精选激活全局光环；第2～9关完成悬赏赢小费礼盒！\n5. 【视觉手感全面换骨】内嵌绘本字体与纸木微纹理、箔金卡光效、二阶弹簧手感、摆盘撤销与大招漫画 Cut-in 全面实装！"
 		UiThemeV2.draw_cjk_multiline(self, f_reg, Vector2(_modal_card_rect.position.x + 28.0, _modal_card_rect.position.y + 100.0), notes, HORIZONTAL_ALIGNMENT_LEFT, _modal_card_rect.size.x - 56.0, 14, 20, UiThemeV2.COCOA_DARK)
 
 	elif _modal_mode == "privacy":

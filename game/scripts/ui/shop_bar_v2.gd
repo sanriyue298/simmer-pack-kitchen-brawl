@@ -106,7 +106,7 @@ func _layout_zones() -> void:
 		var cx: float = margin_x + float(i) * (card_w + card_gap)
 		var r := Rect2(Vector2(cx, card_y), Vector2(card_w, card_h))
 		_offer_rects.append(r)
-		_lock_rects.append(Rect2(Vector2(cx + 2.0, card_y + 2.0), Vector2(38.0, 38.0)))
+		_lock_rects.append(Rect2(Vector2(cx + 2.0, card_y + 2.0), Vector2(32.0, 32.0)))
 
 	# Row 3: 4-Slot Prep Bench (left) + Drag-to-Sell Zone (right)
 	var row3_y: float = card_y + card_h + 10.0
@@ -406,10 +406,13 @@ func _draw() -> void:
 	if w < 10.0 or h < 10.0:
 		return
 
-	# Outer warm bakery wooden counter panel with subtle gingham cloth accent
+	# Outer dark-walnut bakery wooden counter frame with cozy gingham mat inside!
 	var panel_r := Rect2(Vector2(6.0, 2.0), Vector2(w - 12.0, h - 6.0))
-	UiThemeV2.draw_rounded_box(self, panel_r, Color(0.985, 0.935, 0.855, 0.98), UiThemeV2.WOOD_DARK, 18.0, 2.8)
-	UiThemeV2.draw_tiled_texture(self, panel_r.grow(-7.0), UiThemeV2.TEX_GINGHAM_PATH, Color(1.0, 1.0, 1.0, 0.36))
+	UiThemeV2.draw_rounded_box(self, panel_r, Color(0.35, 0.22, 0.14, 0.98), UiThemeV2.COCOA_DARK, 18.0, 2.8)
+	UiThemeV2.draw_tiled_texture(self, panel_r.grow(-4.0), UiThemeV2.TEX_WOOD_PATH, Color(0.70, 0.50, 0.34, 0.32))
+	var mat_r := Rect2(panel_r.position + Vector2(6.0, 52.0), Vector2(panel_r.size.x - 12.0, panel_r.size.y - 58.0))
+	UiThemeV2.draw_rounded_box(self, mat_r, Color(0.982, 0.938, 0.862, 0.98), UiThemeV2.WOOD_MID, 14.0, 1.6)
+	UiThemeV2.draw_tiled_texture(self, mat_r.grow(-4.0), UiThemeV2.TEX_GINGHAM_PATH, Color(1.0, 1.0, 1.0, 0.38))
 
 	if run_state == null:
 		return
@@ -587,19 +590,19 @@ func _draw_shop_offers() -> void:
 				UiThemeV2.draw_rounded_box(self, s_pill, syn["bg"] as Color, UiThemeV2.COCOA_DARK, 6.0, 1.2)
 				draw_string(f_bold, Vector2(s_pill.position.x, s_pill.position.y + 12.5), str(syn["text"]), HORIZONTAL_ALIGNMENT_CENTER, s_pill.size.x, 9, syn["fg"] as Color)
 
-		# Top-left Padlock Toggle Button (generous 38x38 touch hit area, clean 28x28 visual badge)
-		var visual_lock := Rect2(_lock_rects[i].position + Vector2(3.0, 3.0), Vector2(28.0, 28.0))
+		# Top-left Padlock Toggle Button (compact 24x24 visual badge for crisp 6-slot spacing)
+		var visual_lock := Rect2(_lock_rects[i].position + Vector2(2.0, 2.0), Vector2(24.0, 24.0))
 		_draw_padlock_button(visual_lock, locked)
 
 		# Top-right 50% OFF Crimson Sale Badge!
 		if on_sale:
-			var sale_r := Rect2(Vector2(r.end.x - 54.0, r.position.y + 6.0), Vector2(49.0, 20.0))
-			UiThemeV2.draw_rounded_box(self, sale_r, UiThemeV2.COL_CRIT_RED, UiThemeV2.COL_CRIT_GOLD, 7.0, 1.6)
-			draw_string(f_bold, Vector2(sale_r.position.x, sale_r.position.y + 14.5), "50%OFF", HORIZONTAL_ALIGNMENT_CENTER, sale_r.size.x, 10, UiThemeV2.CREAM_BG)
+			var sale_r := Rect2(Vector2(r.end.x - 48.0, r.position.y + 6.0), Vector2(44.0, 18.0))
+			UiThemeV2.draw_rounded_box(self, sale_r, UiThemeV2.COL_CRIT_RED, UiThemeV2.COL_CRIT_GOLD, 6.0, 1.5)
+			draw_string(f_bold, Vector2(sale_r.position.x, sale_r.position.y + 13.0), "半价", HORIZONTAL_ALIGNMENT_CENTER, sale_r.size.x, 10, UiThemeV2.CREAM_BG)
 
-		# Dish / Pouch Title + Rarity/Sub-stat line
-		var name_sz: int = 12 if title.length() <= 5 else 11
-		draw_string(f_bold, Vector2(r.position.x + 4.0, title_y), title, HORIZONTAL_ALIGNMENT_CENTER, r.size.x - 8.0, name_sz, UiThemeV2.COCOA_DARK)
+		# Dish / Pouch / Garnish Title + Sub-stat line (narrow-safe for 6-slot 720px layout)
+		var name_sz: int = 11 if title.length() <= 5 else 10
+		draw_string(f_bold, Vector2(r.position.x + 3.0, title_y), title, HORIZONTAL_ALIGNMENT_CENTER, r.size.x - 6.0, name_sz, UiThemeV2.COCOA_DARK)
 
 		var sub_txt: String = ""
 		if pouch_def != null:
@@ -608,7 +611,7 @@ func _draw_shop_offers() -> void:
 			sub_txt = "不占格·拖撒"
 		elif dish_def != null:
 			sub_txt = "%s · %.1fs" % [V2Types.archetype_label(dish_def.archetype), dish_def.cooldown]
-		draw_string(UiThemeV2.get_font_regular(), Vector2(r.position.x + 4.0, sub_y), sub_txt, HORIZONTAL_ALIGNMENT_CENTER, r.size.x - 8.0, 11, UiThemeV2.COCOA_MID)
+		draw_string(UiThemeV2.get_font_regular(), Vector2(r.position.x + 3.0, sub_y), sub_txt, HORIZONTAL_ALIGNMENT_CENTER, r.size.x - 6.0, 10, UiThemeV2.COCOA_MID)
 
 		# Bottom Price Pill (3D tactile clay button lip + subtle glossy top shine!)
 		var p_bg: Color = UiThemeV2.COL_SUCCESS if affordable else Color(0.76, 0.34, 0.30, 0.85)
@@ -617,11 +620,11 @@ func _draw_shop_offers() -> void:
 		UiThemeV2.draw_rounded_box(self, Rect2(price_r.position + Vector2(0.0, 2.4), price_r.size), p_bg.darkened(0.32), Color(0, 0, 0, 0), 9.0, 0.0)
 		UiThemeV2.draw_rounded_box(self, price_r, p_bg, UiThemeV2.COCOA_DARK, 9.0, 1.5)
 		UiThemeV2.draw_rounded_box(self, Rect2(price_r.position + Vector2(5.0, 2.0), Vector2(price_r.size.x - 10.0, 4.0)), Color(1.0, 1.0, 1.0, 0.32), Color(0, 0, 0, 0), 2.5, 0.0)
-		UiThemeV2.draw_status_icon(self, "gold", Vector2(price_r.position.x + 15.0, price_r.get_center().y), 7.5)
+		UiThemeV2.draw_status_icon(self, "gold", Vector2(price_r.position.x + 13.0, price_r.get_center().y), 6.5)
 		var price_str: String = "%d金" % cost
 		if on_sale and base_cost > cost:
 			price_str = "%d金(原%d)" % [cost, base_cost]
-		draw_string(f_bold, Vector2(price_r.position.x + 20.0, price_r.position.y + 18.0), price_str, HORIZONTAL_ALIGNMENT_CENTER, price_r.size.x - 24.0, 12 if not on_sale else 11, UiThemeV2.CREAM_BG)
+		draw_string(f_bold, Vector2(price_r.position.x + 16.0, price_r.position.y + 18.0), price_str, HORIZONTAL_ALIGNMENT_CENTER, price_r.size.x - 18.0, 11 if not on_sale else 9, UiThemeV2.CREAM_BG)
 
 
 func _draw_pouch_preview_art(center: Vector2, pouch: V2Types.PouchDef) -> void:

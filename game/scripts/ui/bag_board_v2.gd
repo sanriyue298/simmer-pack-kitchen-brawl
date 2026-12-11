@@ -7,6 +7,7 @@ signal dish_rotate_requested(uid: int)
 signal dish_to_storage_requested(uid: int)
 signal dish_inspect_requested(uid: int)
 signal relic_clicked(relic_id: String)
+signal synergies_clicked()
 signal board_guide_requested()
 signal empty_cell_clicked(cell_pos: Vector2i)
 signal instant_fuse_requested(link_index: int)
@@ -57,6 +58,7 @@ var _fusion_links: Array[V2Types.FusionLink] = []
 var _fusion_badge_rects: Array[Rect2] = []
 var _fusion_strip_rects: Array[Dictionary] = [] # {"rect": Rect2, "index": int}
 var _relic_hit_rects: Array[Dictionary] = [] # {"rect": Rect2, "id": String}
+var _synergy_hit_rect: Rect2 = Rect2()
 var _fusion_vfx: Array[Dictionary] = [] # {"a": Vector2, "b": Vector2, "c": Vector2, "t": float}
 var _relay_vfx: Array[Dictionary] = [] # {"a": Vector2, "b": Vector2, "t": float}
 var _garnish_drag_active: bool = false
@@ -601,6 +603,12 @@ func _gui_input(event: InputEvent) -> void:
 						accept_event()
 						return
 
+				# 1c. Check clickable Course Synergies badge strip
+				if _synergy_hit_rect.size.x > 4.0 and _synergy_hit_rect.has_point(mb.position):
+					synergies_clicked.emit()
+					accept_event()
+					return
+
 				# 2. Check dish hit on 6x5 grid
 				var c: Vector2i = _local_to_cell(mb.position)
 				if grid.is_in_bounds(c):
@@ -892,10 +900,10 @@ func _draw() -> void:
 	var w: float = size.x
 	var h: float = size.y
 
-	# 1. Top Strategy Info Bar (soft layered surface — cuts heavy nested border noise!)
+	# 1. Top Strategy Info Bar (rich dark-walnut wooden rail with brass trim for clear visual layering!)
 	var chef_btn_vis: bool = (_btn_chef != null and _btn_chef.visible)
 	var hdr_rect := Rect2(Vector2(14.0, 4.0), Vector2(w - (180.0 if chef_btn_vis else 90.0), 29.0))
-	UiThemeV2.draw_soft_pill(self, hdr_rect, Color(1.0, 0.974, 0.928, 0.95), Color(0.72, 0.56, 0.40, 0.45), 10.0, false)
+	UiThemeV2.draw_rounded_box(self, hdr_rect, Color(0.325, 0.200, 0.130, 0.96), UiThemeV2.RARITY_LEGEND_BORDER, 10.0, 1.6)
 
 	var unlocked_cnt: int = grid.get_unlocked_count()
 	var total_cells: int = V2Types.GRID_COLS * V2Types.GRID_ROWS
@@ -920,12 +928,12 @@ func _draw() -> void:
 		HORIZONTAL_ALIGNMENT_LEFT,
 		hdr_rect.size.x - 196.0,
 		13,
-		UiThemeV2.COCOA_DARK
+		UiThemeV2.CREAM_BG
 	)
 
-	# Stamina balance pill inside header
+	# Stamina balance pill inside walnut header
 	var stam_pill := Rect2(Vector2(hdr_rect.end.x - 188.0, hdr_rect.position.y + 3.5), Vector2(182.0, 22.0))
-	UiThemeV2.draw_rounded_box(self, stam_pill, Color(stam_col.r, stam_col.g, stam_col.b, 0.16), stam_col, 8.0, 1.4)
+	UiThemeV2.draw_rounded_box(self, stam_pill, Color(0.996, 0.968, 0.916, 0.96), stam_col, 8.0, 1.5)
 	var stam_txt: String = "火候 %s (+%.1f/-%.1f/s)" % [stam_status, _stamina_gen_ps, _stamina_use_ps]
 	draw_string(
 		f_bold,
@@ -1021,6 +1029,7 @@ func _draw() -> void:
 func _draw_unified_utility_strip(w: float) -> void:
 	_relic_hit_rects.clear()
 	_fusion_strip_rects.clear()
+	_synergy_hit_rect = Rect2()
 	var f_bold: Font = UiThemeV2.get_font_bold()
 	var f_reg: Font = UiThemeV2.get_font_regular()
 
@@ -1064,6 +1073,7 @@ func _draw_unified_utility_strip(w: float) -> void:
 				active_syns.append(syn_info)
 
 	if _fusion_links.is_empty():
+		_synergy_hit_rect = Rect2(Vector2(fx0, strip_r.position.y + 2.0), Vector2(fw_avail, strip_r.size.y - 4.0))
 		if not active_syns.is_empty():
 			var show_s: int = mini(3, active_syns.size())
 			var gap_s: float = 4.0
@@ -1077,8 +1087,10 @@ func _draw_unified_utility_strip(w: float) -> void:
 				UiThemeV2.draw_rounded_box(self, sr, acc_c, UiThemeV2.COCOA_DARK, 7.0, 1.4)
 				draw_string(f_bold, Vector2(sr.position.x + 2.0, sr.position.y + 15.0), sdef.display_name, HORIZONTAL_ALIGNMENT_CENTER, sr.size.x - 4.0, 10, UiThemeV2.CREAM_BG)
 		else:
-			UiThemeV2.draw_sparkle(self, Vector2(fx0 + 7.0, strip_r.get_center().y), 5.0, UiThemeV2.COCOA_SOFT)
-			draw_string(f_reg, Vector2(fx0 + 18.0, strip_r.position.y + 18.5), "融合线 0 · 凑齐4同系或4系激活套餐", HORIZONTAL_ALIGNMENT_LEFT, fw_avail - 18.0, 11, UiThemeV2.COCOA_SOFT)
+			var syn_pill := Rect2(Vector2(fx0, strip_r.position.y + 3.5), Vector2(84.0, 21.0))
+			UiThemeV2.draw_rounded_box(self, syn_pill, UiThemeV2.CREAM_WARM, UiThemeV2.WOOD_DARK, 7.0, 1.3)
+			draw_string(f_bold, Vector2(syn_pill.position.x + 2.0, syn_pill.position.y + 15.0), "套餐羁绊 ?", HORIZONTAL_ALIGNMENT_CENTER, syn_pill.size.x - 4.0, 10, UiThemeV2.COCOA_DARK)
+			draw_string(f_reg, Vector2(syn_pill.end.x + 6.0, strip_r.position.y + 18.5), "点查 5 大全局套餐", HORIZONTAL_ALIGNMENT_LEFT, fw_avail - 92.0, 11, UiThemeV2.COCOA_MID)
 	else:
 		var show_f: int = mini(2, _fusion_links.size())
 		var gap_f: float = 5.0

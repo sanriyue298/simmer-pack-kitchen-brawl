@@ -1,6 +1,6 @@
 # 咕嘟便当 2.0：厨王背包乱斗（Simmer Pack: Kitchen Brawl）— 研发进度与分阶段计划
 
-**最后更新**：2026-12-11 · **线上基准**：TapTap `v1.0.0 (100)` → `v1.1.0 (110)` → `v1.2.0`（Phase 1）→ 当前研发 **`v2.0.0 Alpha`（Phase 2 三大创新玩法 + 第 4 主厨完成）** · **工作区根目录**：`D:\2 GAME` · **规范总纲**：`GEMINI.md` · **核心策划**：`docs/GDD_V2.md`
+**最后更新**：2026-12-11 · **线上基准**：TapTap `v1.0.0 (100)` → `v1.1.0 (110)` → `v1.2.0`（Phase 1）→ **`v2.0.0 (200)`（Phase 2 + Phase 3 UI 大改版与正式签名 APK 完成）** · **工作区根目录**：`D:\2 GAME` · **规范总纲**：`GEMINI.md` · **核心策划**：`docs/GDD_V2.md`
 
 ---
 
@@ -187,14 +187,28 @@
     - **综合通关率**：**60.8%（73/120）** · 平均单场战斗时长：**9.8 秒** · 局均融合传说料理：**5.00 道**；
     - 米其林 0 天赋单调梯度（各 30 局）：**`0★ 70.0% → 1★ 70.0% → 3★ 50.0% → 5★ 46.7%`**；满级天赋（`Lv.5×4`）15 局对照通关率 **`66.7%`**。
 
+### ✅ v2.0.0（versionCode = 200 · Phase 3）：手绘水彩阿椒换装 · 全界面骨架大改版 · 正式签名发版
+- **手绘水彩阿椒立绘导入与 4 主厨启动页重建**（[import_ajiao_portrait.py](file:///D:/2%20GAME/tools/import_ajiao_portrait.py)、[rebuild_branding_v110.py](file:///D:/2%20GAME/tools/rebuild_branding_v110.py)）：
+  - 将 `2048×2048` 同画风手绘水彩阿椒原画经连通域去背、孤立噪点剔除与预乘 Alpha 超采精修为 `256×256 RGBA` 透明立绘 [ajiao.png](file:///D:/2%20GAME/game/assets/sprites/chefs/ajiao.png)（有效主体框 `216×232`，四角 Alpha 全 `0`，主体占比 `49.43%`）；
+  - 重绘 `720×1280` 无缝启动页 [boot_splash.png](file:///D:/2%20GAME/game/assets/branding/boot_splash.png)，纳入全部 4 位水彩主厨（露露 / 波波 / 阿椒 / 阿福）并将副标题同步为「暖火手作便当屋 · SIMMER PACK」。
+- **全界面 UI 骨架大改版与局内体验精修**：
+  - [chef_select_view_v2.gd](file:///D:/2%20GAME/game/scripts/ui/chef_select_view_v2.gd)：彻底取消拥挤的 4 条横卡，重构为「深胡桃木顶梁 + 上方主厨专属大展示台（大尺寸呼吸立绘、流派配色底板、完整不截断的天赋/必杀分栏、2 道初始招牌菜与木纹 6×5 便当盘）+ 底部 4 主厨实木切换托盘」；
+  - [lobby_view_v2.gd](file:///D:/2%20GAME/game/scripts/ui/lobby_view_v2.gd)：移除底部说明文案改为右下角极简 `v2.0.0` 水印，清除副标题「自走棋」模板词，新增顶部红白烘焙屋雨棚与黄铜吊链胡桃木实木招牌，并升级「更新公告 (v2.0.0)」黑板报；
+  - [bag_board_v2.gd](file:///D:/2%20GAME/game/scripts/ui/bag_board_v2.gd)、[shop_bar_v2.gd](file:///D:/2%20GAME/game/scripts/ui/shop_bar_v2.gd)、[dish_inspector_popup.gd](file:///D:/2%20GAME/game/scripts/ui/dish_inspector_popup.gd) 与 [main.gd](file:///D:/2%20GAME/game/scripts/ui/main.gd)：便当盘顶栏与商店底框升级为深胡桃木材质拉开界面层次；精调商店 6 槽窄卡字号与半价/锁单热区；棋盘顶栏套餐区接入 5 大套餐实时进度弹窗（`DishInspectorPopup.Mode.SYNERGIES`）。
+- **字体防缺字重编、`v2.0.0 (200)` 对齐与 Android 正式签名打包**：
+  - 重跑 [build_fonts_v120.py](file:///D:/2%20GAME/tools/build_fonts_v120.py) 覆盖全部新字形（`SimmerBody-Medium/Bold` 各 `3,942` 字、`SimmerDisplay-Heavy` `2,074` 字，总计 `2.13 MB`）；
+  - 统一升级 [project.godot](file:///D:/2%20GAME/game/project.godot)、[export_presets.cfg](file:///D:/2%20GAME/game/export_presets.cfg) 与 [test_runner_v2.gd](file:///D:/2%20GAME/game/tests/test_runner_v2.gd) 版本守卫至 `2.0.0`（`versionCode = 200`，保持包名 `com.simmerpack.kitchenbrawl`、`gl_compatibility` 渲染器与原发布密钥库支持无缝覆盖升级）；
+  - **终极验收结果**：`Godot --headless --import` 退出码 `0`；`check_scripts_compile.gd` **23 / 23 脚本 0 编译错**；`test_runner_v2.gd` **270 / 270 项全绿（0 失败）**；
+  - **正式签名包**：成功导出 [SimmerPack_v2.0.0_release.apk](file:///D:/2%20GAME/build/android/SimmerPack_v2.0.0_release.apk)（`63.32 MB`），经 Android SDK `apksigner verify --verbose` 验证通过 **APK Signature Scheme v2 + v3**。
+
 ### 常用命令行验证与打包（PowerShell）
 ```powershell
 & "D:\first game\tools\godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path "D:\2 GAME\game" --import
 & "D:\first game\tools\godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path "D:\2 GAME\game" --script "D:\first game\agent-skills\awesome-gamedev-agent-skills\skills\godot\godot-gdscript\assets\check_scripts_compile.gd"
 & "D:\first game\tools\godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path "D:\2 GAME\game" --script "res://tests/test_runner_v2.gd"
-& "D:\first game\tools\godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path "D:\2 GAME\game" --export-release "Android Release APK" "D:\2 GAME\build\android\SimmerPack_v1.1.0_release.apk"
+& "D:\first game\tools\godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path "D:\2 GAME\game" --export-release "Android Release APK" "D:\2 GAME\build\android\SimmerPack_v2.0.0_release.apk"
 ```
 
 ---
 
-## 二、【项目状态】2.0 大更新 Phase 2（v2.0.0 Alpha 三大创新玩法 + 第 4 主厨「阿椒」+ 120 局四主厨平衡校准）已全部完成并 268/268 全绿归档 🚀
+## 二、【项目状态】《咕嘟便当》v2.0.0（versionCode = 200）已全量通过 270/270 自动化测试并产出正式签名 APK，可直接真机覆盖安装验证与 TapTap 提审 🚀

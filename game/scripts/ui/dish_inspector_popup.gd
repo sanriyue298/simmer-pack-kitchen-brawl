@@ -9,6 +9,7 @@ enum Mode {
 	STATUS = 2,
 	RELIC = 3,
 	GUIDE = 4,
+	SYNERGIES = 5,
 }
 
 var mode: int = Mode.NONE
@@ -22,6 +23,7 @@ var _profile: MetaProfile = null
 var _status_key: String = ""
 var _status_info: Dictionary = {}
 var _relic_def: V2Types.RelicDef = null
+var _synergy_rows: Array[Dictionary] = []
 
 var _card_rect: Rect2 = Rect2()
 var _btn_close: Button = null
@@ -103,6 +105,14 @@ func open_board_guide() -> void:
 	queue_redraw()
 
 
+func open_course_synergies(rows: Array[Dictionary]) -> void:
+	mode = Mode.SYNERGIES
+	_synergy_rows = rows.duplicate(true)
+	visible = true
+	_layout_card()
+	queue_redraw()
+
+
 func close_popup() -> void:
 	if not visible:
 		return
@@ -115,7 +125,7 @@ func _layout_card() -> void:
 	var w: float = maxf(360.0, size.x)
 	var h: float = maxf(640.0, size.y)
 	var cw: float = minf(610.0, w - 48.0)
-	var ch: float = 540.0 if (mode == Mode.DISH or mode == Mode.GUIDE) else 340.0
+	var ch: float = 560.0 if (mode == Mode.DISH or mode == Mode.GUIDE or mode == Mode.SYNERGIES) else 340.0
 	ch = minf(ch, h - 120.0)
 	_card_rect = Rect2(Vector2((w - cw) * 0.5, (h - ch) * 0.5), Vector2(cw, ch))
 	if _btn_close != null:
@@ -153,6 +163,8 @@ func _draw() -> void:
 			_draw_relic_body(f_bold, f_reg)
 		Mode.GUIDE:
 			_draw_guide_body(f_bold, f_reg)
+		Mode.SYNERGIES:
+			_draw_synergies_body(f_bold, f_reg)
 
 
 func _draw_dish_body(f_bold: Font, f_reg: Font) -> void:
@@ -372,3 +384,32 @@ func _draw_guide_body(f_bold: Font, f_reg: Font) -> void:
 	draw_string(f_bold, Vector2(x0 + 14.0, y + 24.0), "三、顺手摆盘技巧（互换 · 升星 · 联动）", HORIZONTAL_ALIGNMENT_LEFT, cw - 28.0, 14, UiThemeV2.COL_SHIELD.darkened(0.22))
 	var tip_txt: String = "• 锅气传导：带金色箭头的引擎菜触发时，向箭头格传递热浪推进 +18%~28% 冷却！\n• 调味瓶附魔：把调味瓶直接拖到盘面料理上撒粉（不占格，每道最多 2 枚，融合可继承）。\n• 套餐羁绊 & 悬赏：凑齐 5 大套餐激活全局光环，完成 2~9 关食客悬赏赢免费调味瓶！"
 	UiThemeV2.draw_cjk_multiline(self, f_reg, Vector2(x0 + 14.0, y + 48.0), tip_txt, HORIZONTAL_ALIGNMENT_LEFT, cw - 28.0, 12, 4, UiThemeV2.COCOA_DARK)
+
+
+func _draw_synergies_body(f_bold: Font, f_reg: Font) -> void:
+	var x0: float = _card_rect.position.x + 24.0
+	var cw: float = _card_rect.size.x - 48.0
+	var y: float = _card_rect.position.y + 24.0
+	draw_string(f_bold, Vector2(x0, y + 24.0), "5 大套餐菜单羁绊（全局光环）", HORIZONTAL_ALIGNMENT_CENTER, cw, 21, UiThemeV2.COCOA_DARK)
+	y += 40.0
+	var row_h: float = 78.0
+	var gap: float = 8.0
+	for row: Dictionary in _synergy_rows:
+		var sdef: V2Types.CourseSynergyDef = row.get("def", null) as V2Types.CourseSynergyDef
+		if sdef == null:
+			continue
+		var act: bool = bool(row.get("active", false))
+		var st_txt: String = str(row.get("status_text", ""))
+		var acc: Color = UiThemeV2.get_accent_color(sdef.accent_key)
+		var rr := Rect2(Vector2(x0, y), Vector2(cw, row_h))
+		var bg_c: Color = Color(0.935, 0.992, 0.942, 0.98) if act else UiThemeV2.CREAM_CARD
+		var rim_c: Color = acc if act else UiThemeV2.WOOD_MID
+		UiThemeV2.draw_rounded_box(self, rr, bg_c, rim_c, 13.0, 2.2 if act else 1.5)
+		UiThemeV2.draw_rounded_box(self, Rect2(rr.position + Vector2(6.0, 10.0), Vector2(6.0, row_h - 20.0)), acc, Color(0, 0, 0, 0), 3.0, 0.0)
+		draw_string(f_bold, Vector2(rr.position.x + 20.0, rr.position.y + 23.0), sdef.display_name, HORIZONTAL_ALIGNMENT_LEFT, cw - 130.0, 16, UiThemeV2.COCOA_DARK)
+		var pill := Rect2(Vector2(rr.end.x - 108.0, rr.position.y + 8.0), Vector2(98.0, 22.0))
+		UiThemeV2.draw_rounded_box(self, pill, UiThemeV2.COL_SUCCESS if act else UiThemeV2.CREAM_WARM, UiThemeV2.COCOA_DARK if act else UiThemeV2.WOOD_MID, 9.0, 1.3)
+		draw_string(f_bold, Vector2(pill.position.x, pill.position.y + 15.5), "已激活 ✓" if act else st_txt, HORIZONTAL_ALIGNMENT_CENTER, pill.size.x, 11, UiThemeV2.CREAM_BG if act else UiThemeV2.COCOA_MID)
+		draw_string(f_bold, Vector2(rr.position.x + 20.0, rr.position.y + 44.0), "条件：" + sdef.requirement_desc, HORIZONTAL_ALIGNMENT_LEFT, cw - 32.0, 12, UiThemeV2.COCOA_MID)
+		draw_string(f_reg, Vector2(rr.position.x + 20.0, rr.position.y + 64.0), "效果：" + UiThemeV2.strip_emojis(sdef.bonus_desc), HORIZONTAL_ALIGNMENT_LEFT, cw - 32.0, 12, acc.darkened(0.18) if act else UiThemeV2.COCOA_DARK)
+		y += row_h + gap

@@ -160,6 +160,7 @@ func _build_ui() -> void:
 	_board.dish_to_storage_requested.connect(_on_dish_to_storage_requested)
 	_board.dish_inspect_requested.connect(_on_dish_inspect_requested)
 	_board.relic_clicked.connect(_on_relic_clicked)
+	_board.synergies_clicked.connect(_on_synergies_clicked)
 	_board.board_guide_requested.connect(_on_board_guide_requested)
 	_board.empty_cell_clicked.connect(_on_board_empty_cell_clicked)
 	_board.instant_fuse_requested.connect(_on_instant_fuse_requested)
@@ -1191,6 +1192,14 @@ func _on_relic_clicked(relic_id: String) -> void:
 		if _audio != null:
 			_audio.play_ui_click()
 		_inspector_popup.open_relic(rdef)
+
+
+func _on_synergies_clicked() -> void:
+	if run_state == null or run_state.grid == null or _inspector_popup == null:
+		return
+	if _audio != null:
+		_audio.play_ui_click()
+	_inspector_popup.open_course_synergies(run_state.grid.compute_course_synergies())
 
 
 func _on_board_guide_requested() -> void:
