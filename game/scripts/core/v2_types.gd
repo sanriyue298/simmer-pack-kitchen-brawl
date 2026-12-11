@@ -28,6 +28,7 @@ enum CellKind {
 	HASTE = 2,
 	SWEET = 3,
 	FORTUNE = 4,
+	SPICE_GRILL = 5,
 }
 
 enum Status {
@@ -50,6 +51,8 @@ const ASC5_FRENZY_START_SEC: float = 15.0
 const MAX_BATTLE_SEC: float = 45.0
 const BOSS_FROST_DURATION: float = 3.5
 const ULTIMATE_MAX_CHARGE: float = 100.0
+const MAX_GARNISHES_PER_DISH: int = 2
+const MAX_RELAY_PER_SEC: int = 3
 
 const ORTHO_DIRS: Array[Vector2i] = [
 	Vector2i(0, -1),
@@ -151,6 +154,8 @@ static func cell_kind_label(kind: int) -> String:
 			return "糖霜托盘"
 		CellKind.FORTUNE:
 			return "聚宝木盒"
+		CellKind.SPICE_GRILL:
+			return "猛火铁板"
 		CellKind.NORMAL:
 			return "暖木格"
 		_:
@@ -202,6 +207,10 @@ class DishDef extends RefCounted:
 	var star_self_haste_per_filled: float = 0.0
 	var star_neighbor_perm_growth: float = 0.0
 
+	# Wok-Hei heat relay pipeline (directional cooldown push)
+	var relay_offsets: Array[Vector2i] = []
+	var relay_cd_boost: float = 0.0
+
 	var description: String = ""
 	var sprite_path: String = ""
 
@@ -214,6 +223,8 @@ class DishInstance extends RefCounted:
 	var grid_pos: Vector2i = Vector2i(-1, -1)
 	var perm_dmg_bonus: float = 0.0
 	var paid_cost: int = -1 # -1 = legacy save / starter / merged / fused
+	var garnishes: Array[String] = [] # Up to MAX_GARNISHES_PER_DISH distinct garnish IDs
+	var extra_star_offsets: Array[Vector2i] = [] # Welded outer star offsets (base rot 0)
 
 	func star_scale() -> float:
 		if star <= 1:
@@ -231,9 +242,14 @@ class DishInstance extends RefCounted:
 		c.grid_pos = grid_pos
 		c.perm_dmg_bonus = perm_dmg_bonus
 		c.paid_cost = paid_cost
+		c.garnishes = garnishes.duplicate()
+		c.extra_star_offsets = extra_star_offsets.duplicate()
 		return c
 
 	func to_dict() -> Dictionary:
+		var extra_list: Array[Array] = []
+		for off: Vector2i in extra_star_offsets:
+			extra_list.append([off.x, off.y])
 		return {
 			"uid": uid,
 			"dish_id": dish_id,
@@ -243,6 +259,8 @@ class DishInstance extends RefCounted:
 			"grid_y": grid_pos.y,
 			"perm_dmg_bonus": perm_dmg_bonus,
 			"paid_cost": paid_cost,
+			"garnishes": garnishes.duplicate(),
+			"extra_star_offsets": extra_list,
 		}
 
 	static func from_dict(d: Dictionary) -> DishInstance:
@@ -254,6 +272,21 @@ class DishInstance extends RefCounted:
 		inst.grid_pos = Vector2i(int(d.get("grid_x", -1)), int(d.get("grid_y", -1)))
 		inst.perm_dmg_bonus = float(d.get("perm_dmg_bonus", 0.0))
 		inst.paid_cost = int(d.get("paid_cost", -1))
+		var raw_g: Variant = d.get("garnishes", [])
+		if raw_g is Array:
+			for gv: Variant in (raw_g as Array):
+				var gid: String = str(gv)
+				if not gid.is_empty() and not inst.garnishes.has(gid) and inst.garnishes.size() < V2Types.MAX_GARNISHES_PER_DISH:
+					inst.garnishes.append(gid)
+		var raw_es: Variant = d.get("extra_star_offsets", [])
+		if raw_es is Array:
+			for ev: Variant in (raw_es as Array):
+				if ev is Array:
+					var ea: Array = ev as Array
+					if ea.size() >= 2:
+						var off := Vector2i(int(ea[0]), int(ea[1]))
+						if not inst.extra_star_offsets.has(off):
+							inst.extra_star_offsets.append(off)
 		return inst
 
 
@@ -303,6 +336,65 @@ class RelicDef extends RefCounted:
 	var description: String = ""
 
 
+class GarnishDef extends RefCounted:
+	var id: String = ""
+	var display_name: String = ""
+	var short_tag: String = ""
+	var rarity: int = Rarity.RARE
+	var cost: int = 4
+	var accent_key: String = "bakery"
+	var description: String = ""
+
+
+class CourseSynergyDef extends RefCounted:
+	var id: String = ""
+	var display_name: String = ""
+	var short_label: String = ""
+	var accent_key: String = "bakery"
+	var requirement_desc: String = ""
+	var bonus_desc: String = ""
+
+
+class BountyOrder extends RefCounted:
+	var id: String = ""
+	var kind: String = ""
+	var title: String = ""
+	var desc: String = ""
+	var target_value: float = 0.0
+	var reward_kind: String = "gold" # "garnish" | "gold"
+	var reward_garnish_id: String = ""
+	var reward_gold: int = 3
+	var completed: bool = false
+
+	func to_dict() -> Dictionary:
+		return {
+			"id": id,
+			"kind": kind,
+			"title": title,
+			"desc": desc,
+			"target_value": target_value,
+			"reward_kind": reward_kind,
+			"reward_garnish_id": reward_garnish_id,
+			"reward_gold": reward_gold,
+			"completed": completed,
+		}
+
+	static func from_dict(d: Dictionary) -> BountyOrder:
+		if d.is_empty():
+			return null
+		var b := BountyOrder.new()
+		b.id = str(d.get("id", ""))
+		b.kind = str(d.get("kind", ""))
+		b.title = str(d.get("title", ""))
+		b.desc = str(d.get("desc", ""))
+		b.target_value = float(d.get("target_value", 0.0))
+		b.reward_kind = str(d.get("reward_kind", "gold"))
+		b.reward_garnish_id = str(d.get("reward_garnish_id", ""))
+		b.reward_gold = maxi(0, int(d.get("reward_gold", 3)))
+		b.completed = bool(d.get("completed", false))
+		return b
+
+
 class KitchenEventOption extends RefCounted:
 	var id: String = ""
 	var title: String = ""
@@ -339,6 +431,7 @@ class BattleEvent extends RefCounted:
 	var time: float = 0.0
 	var kind: String = ""
 	var source_uid: int = -1
+	var target_uid: int = -1
 	var dish_id: String = ""
 	var damage: float = 0.0
 	var is_crit: bool = false
@@ -369,11 +462,15 @@ class BattleResult extends RefCounted:
 	var target_hunger: float = 0.0
 	var chef_hp_left: float = 0.0
 	var chef_max_hp: float = 100.0
+	var chef_shield_left: float = 0.0
 	var gold_earned: int = 0
 	var max_combo: int = 0
 	var total_crits: int = 0
+	var max_spice_reached: int = 0
+	var total_relays_triggered: int = 0
 	var frenzy_reached: bool = false
 	var ultimate_used: bool = false
 	var boss_skills_triggered: int = 0
+	var active_synergy_ids: Array[String] = []
 	var item_stats: Array[ItemBattleStat] = []
 	var events: Array[BattleEvent] = []

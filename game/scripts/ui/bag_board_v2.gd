@@ -58,6 +58,10 @@ var _fusion_badge_rects: Array[Rect2] = []
 var _fusion_strip_rects: Array[Dictionary] = [] # {"rect": Rect2, "index": int}
 var _relic_hit_rects: Array[Dictionary] = [] # {"rect": Rect2, "id": String}
 var _fusion_vfx: Array[Dictionary] = [] # {"a": Vector2, "b": Vector2, "c": Vector2, "t": float}
+var _relay_vfx: Array[Dictionary] = [] # {"a": Vector2, "b": Vector2, "t": float}
+var _garnish_drag_active: bool = false
+var _garnish_drag_id: String = ""
+var _garnish_hover_uid: int = -1
 var _stamina_gen_ps: float = 1.55
 var _stamina_use_ps: float = 0.0
 
@@ -498,6 +502,26 @@ func trigger_dish_stall(uid: int) -> void:
 			tile.trigger_stamina_stall()
 
 
+func trigger_heat_relay(src_uid: int, tgt_uid: int) -> void:
+	if not _tile_by_uid.has(src_uid) or not _tile_by_uid.has(tgt_uid):
+		return
+	var pa: Vector2 = get_tile_local_center(src_uid)
+	var pb: Vector2 = get_tile_local_center(tgt_uid)
+	_relay_vfx.append({"a": pa, "b": pb, "t": 0.0})
+	if _relay_vfx.size() > 16:
+		_relay_vfx.pop_front()
+	if _overlay_layer != null:
+		_overlay_layer.queue_redraw()
+
+
+func set_garnish_drag_preview(active: bool, garnish_id: String, hover_uid: int) -> void:
+	_garnish_drag_active = active
+	_garnish_drag_id = garnish_id
+	_garnish_hover_uid = hover_uid
+	if _overlay_layer != null:
+		_overlay_layer.queue_redraw()
+
+
 func get_tile_launch_positions() -> Dictionary:
 	var out: Dictionary = {}
 	for uid_key: Variant in _tile_by_uid.keys():
@@ -627,7 +651,19 @@ func _process(delta: float) -> void:
 				_fusion_vfx[i] = fx
 				has_vfx = true
 			i -= 1
-	if has_vfx or _drag_active:
+	if not _relay_vfx.is_empty():
+		var ri: int = _relay_vfx.size() - 1
+		while ri >= 0:
+			var rfx: Dictionary = _relay_vfx[ri]
+			var rt: float = float(rfx["t"]) + delta / 0.42
+			if rt >= 1.0:
+				_relay_vfx.remove_at(ri)
+			else:
+				rfx["t"] = rt
+				_relay_vfx[ri] = rfx
+				has_vfx = true
+			ri -= 1
+	if has_vfx or _drag_active or _garnish_drag_active:
 		if _overlay_layer != null:
 			_overlay_layer.queue_redraw()
 	elif not battle_active and (not _fusion_links.is_empty() or _pouch_def != null or selected_uid >= 0):
@@ -943,6 +979,9 @@ func _draw() -> void:
 			elif kind == V2Types.CellKind.FORTUNE:
 				UiThemeV2.draw_status_icon(self, "gold", cc, 10.0)
 				draw_string(f_bold, Vector2(cell_r.position.x, cell_r.end.y - 5.0), "聚宝", HORIZONTAL_ALIGNMENT_CENTER, cell_r.size.x, 9, UiThemeV2.COL_FORTUNE.darkened(0.22))
+			elif kind == V2Types.CellKind.SPICE_GRILL:
+				UiThemeV2.draw_status_icon(self, "spice", cc, 10.0)
+				draw_string(f_bold, Vector2(cell_r.position.x, cell_r.end.y - 5.0), "铁板", HORIZONTAL_ALIGNMENT_CENTER, cell_r.size.x, 9, UiThemeV2.COL_SPICE.darkened(0.12))
 
 	# 4. Bottom Selected Dish / Mode Detail Pill (clean airy parchment bar)
 	var info_rect := Rect2(Vector2(14.0, h - 43.0), Vector2(w - 28.0, 38.0))
@@ -1015,12 +1054,31 @@ func _draw_unified_utility_strip(w: float) -> void:
 			draw_string(f_bold, Vector2(pr.position.x + 2.0, pr.position.y + 15.0), rdef.display_name, HORIZONTAL_ALIGNMENT_CENTER, pr.size.x - 4.0, f_sz, UiThemeV2.COCOA_DARK)
 			_relic_hit_rects.append({"rect": pr, "id": rid})
 
-	# Right half: Active Golden Fusion Line quick-fuse pill(s)
+	# Right half: Active Golden Fusion Line quick-fuse pill(s) OR Active Course Synergy badges
 	var fx0: float = mid_x + 8.0
 	var fw_avail: float = strip_r.end.x - fx0 - 8.0
+	var active_syns: Array[Dictionary] = []
+	if grid != null:
+		for syn_info: Dictionary in grid.compute_course_synergies():
+			if bool(syn_info.get("active", false)):
+				active_syns.append(syn_info)
+
 	if _fusion_links.is_empty():
-		UiThemeV2.draw_sparkle(self, Vector2(fx0 + 7.0, strip_r.get_center().y), 5.0, UiThemeV2.COCOA_SOFT)
-		draw_string(f_reg, Vector2(fx0 + 18.0, strip_r.position.y + 18.5), "融合线 0 · 相邻配方自动拉金线", HORIZONTAL_ALIGNMENT_LEFT, fw_avail - 18.0, 11, UiThemeV2.COCOA_SOFT)
+		if not active_syns.is_empty():
+			var show_s: int = mini(3, active_syns.size())
+			var gap_s: float = 4.0
+			var sp_w: float = floorf((fw_avail - gap_s * float(show_s - 1)) / float(show_s))
+			for si: int in range(show_s):
+				var sdef: V2Types.CourseSynergyDef = active_syns[si].get("def", null) as V2Types.CourseSynergyDef
+				if sdef == null:
+					continue
+				var sr := Rect2(Vector2(fx0 + float(si) * (sp_w + gap_s), strip_r.position.y + 3.5), Vector2(sp_w, 21.0))
+				var acc_c: Color = UiThemeV2.get_accent_color(sdef.accent_key)
+				UiThemeV2.draw_rounded_box(self, sr, acc_c, UiThemeV2.COCOA_DARK, 7.0, 1.4)
+				draw_string(f_bold, Vector2(sr.position.x + 2.0, sr.position.y + 15.0), sdef.display_name, HORIZONTAL_ALIGNMENT_CENTER, sr.size.x - 4.0, 10, UiThemeV2.CREAM_BG)
+		else:
+			UiThemeV2.draw_sparkle(self, Vector2(fx0 + 7.0, strip_r.get_center().y), 5.0, UiThemeV2.COCOA_SOFT)
+			draw_string(f_reg, Vector2(fx0 + 18.0, strip_r.position.y + 18.5), "融合线 0 · 凑齐4同系或4系激活套餐", HORIZONTAL_ALIGNMENT_LEFT, fw_avail - 18.0, 11, UiThemeV2.COCOA_SOFT)
 	else:
 		var show_f: int = mini(2, _fusion_links.size())
 		var gap_f: float = 5.0
@@ -1072,9 +1130,14 @@ func _draw_overlay() -> void:
 	if not battle_active:
 		_draw_fusion_links_overlay()
 
-	# 2. Star-Slot Synergy Beams & Cell Outlines for Selected or Dragged Dish
+	# 2. Star-Slot Synergy Beams & Wok-Hei Relay Arrows in Prep
 	if not battle_active:
 		_draw_star_synergy_overlay()
+		_draw_relay_arrows_overlay()
+
+	# 2b. Garnish Drop Target Highlight in Prep
+	if not battle_active and _garnish_drag_active and not _garnish_drag_id.is_empty():
+		_draw_garnish_targets_overlay()
 
 	# 3. Drag Drop Ghost Preview
 	if not battle_active and _drag_active and _drag_def != null and _drag_hover_cell.x >= 0:
@@ -1087,6 +1150,10 @@ func _draw_overlay() -> void:
 	# 5. Legendary Fusion Convergence Burst VFX (0.55s)
 	if not _fusion_vfx.is_empty():
 		_draw_fusion_vfx_overlay()
+
+	# 6. Battle Wok-Hei Flowing Heat-Wave Beams (0.42s)
+	if not _relay_vfx.is_empty():
+		_draw_relay_vfx_overlay()
 
 
 func _draw_fusion_vfx_overlay() -> void:
@@ -1214,11 +1281,18 @@ func _draw_star_synergy_overlay() -> void:
 			src_rot = inst.rotation
 			src_uid = inst.uid
 
-	if src_def == null or src_def.star_offsets.is_empty():
+	if src_def == null:
+		return
+	var star_offs: Array[Vector2i] = src_def.star_offsets.duplicate()
+	if src_uid >= 0:
+		var sel_i: V2Types.DishInstance = grid.get_item_by_uid(src_uid)
+		if sel_i != null:
+			star_offs = grid.get_effective_star_offsets(sel_i)
+	if star_offs.is_empty():
 		return
 
 	var own_offsets: Array[Vector2i] = V2Types.rotate_shape(src_def.shape_kind, src_rot)
-	var rot_stars: Array[Vector2i] = V2Types.rotate_star_offsets(src_def.star_offsets, src_def.shape_kind, src_rot)
+	var rot_stars: Array[Vector2i] = V2Types.rotate_star_offsets(star_offs, src_def.shape_kind, src_rot)
 	var pulse: float = 0.72 + 0.28 * sin(_anim_time * 6.5)
 
 	for off: Vector2i in rot_stars:
@@ -1264,6 +1338,84 @@ func _draw_star_synergy_overlay() -> void:
 				1.8
 			)
 			UiThemeV2.draw_star(_overlay_layer, p_to, 9.5, Color(1.0, 0.97, 0.88, 0.85), UiThemeV2.COCOA_DARK, false, 1.6)
+
+
+func _draw_relay_arrows_overlay() -> void:
+	var src_def: V2Types.DishDef = null
+	var src_anchor: Vector2i = Vector2i(-1, -1)
+	var src_rot: int = 0
+	var src_uid: int = -1
+	if _drag_active and _drag_def != null and _drag_hover_cell.x >= 0:
+		src_def = _drag_def
+		src_anchor = _drag_hover_cell
+		src_rot = _drag_rot
+		src_uid = _drag_ignore_uid
+	elif selected_uid >= 0:
+		var inst: V2Types.DishInstance = grid.get_item_by_uid(selected_uid)
+		if inst != null and inst.grid_pos.x >= 0:
+			src_def = catalog.get_dish(inst.dish_id)
+			src_anchor = inst.grid_pos
+			src_rot = inst.rotation
+			src_uid = inst.uid
+
+	if src_def == null or src_def.relay_offsets.is_empty() or src_def.relay_cd_boost <= 0.0:
+		return
+
+	var own_offsets: Array[Vector2i] = V2Types.rotate_shape(src_def.shape_kind, src_rot)
+	var rot_relays: Array[Vector2i] = V2Types.rotate_star_offsets(src_def.relay_offsets, src_def.shape_kind, src_rot)
+	var pulse: float = 0.72 + 0.28 * sin(_anim_time * 7.5)
+	for off: Vector2i in rot_relays:
+		var wc: Vector2i = src_anchor + off
+		if not grid.is_in_bounds(wc):
+			continue
+		var nearest_own: Vector2i = src_anchor + own_offsets[0]
+		var best_d: int = 999
+		for o: Vector2i in own_offsets:
+			var oc: Vector2i = src_anchor + o
+			var d: int = absi(wc.x - oc.x) + absi(wc.y - oc.y)
+			if d < best_d:
+				best_d = d
+				nearest_own = oc
+		var p_from: Vector2 = _cell_center(nearest_own)
+		var p_to: Vector2 = _cell_center(wc)
+		var nb: V2Types.DishInstance = grid.get_item_at(wc)
+		var linked: bool = (nb != null and nb.uid != src_uid)
+		var col: Color = Color(1.0, 0.76, 0.14, 0.94 * pulse) if linked else Color(1.0, 0.84, 0.36, 0.65)
+		_overlay_layer.draw_line(p_from, p_to, Color(1.0, 0.65, 0.10, 0.35 * pulse), 9.0, true)
+		_overlay_layer.draw_line(p_from, p_to, col, 3.8, true)
+		var dir: Vector2 = (p_to - p_from).normalized()
+		var perp := Vector2(-dir.y, dir.x)
+		var tip: Vector2 = p_to - dir * 10.0
+		var tri := PackedVector2Array([tip, tip - dir * 12.0 + perp * 7.5, tip - dir * 12.0 - perp * 7.5])
+		_overlay_layer.draw_colored_polygon(tri, col)
+
+
+func _draw_relay_vfx_overlay() -> void:
+	for fx: Dictionary in _relay_vfx:
+		var t: float = clampf(float(fx["t"]), 0.0, 1.0)
+		var pa: Vector2 = fx["a"] as Vector2
+		var pb: Vector2 = fx["b"] as Vector2
+		var alpha: float = sin(t * PI)
+		_overlay_layer.draw_line(pa, pb, Color(1.0, 0.78, 0.16, 0.45 * alpha), 8.0, true)
+		_overlay_layer.draw_line(pa, pb, Color(1.0, 0.96, 0.64, 0.92 * alpha), 3.0, true)
+		var orb_p: Vector2 = pa.lerp(pb, t)
+		_overlay_layer.draw_circle(orb_p, 8.5 * (1.0 - t * 0.25), Color(1.0, 0.86, 0.22, 0.95 * alpha))
+		UiThemeV2.draw_sparkle(_overlay_layer, orb_p, 11.0 * alpha, Color(1.0, 0.98, 0.80, alpha))
+
+
+func _draw_garnish_targets_overlay() -> void:
+	var pulse: float = 0.7 + 0.3 * sin(_anim_time * 8.0)
+	for inst: V2Types.DishInstance in grid.get_all_board_items():
+		var ok: bool = grid.can_apply_garnish(inst, _garnish_drag_id)
+		var is_hov: bool = (inst.uid == _garnish_hover_uid)
+		for c: Vector2i in grid.get_item_cells(inst):
+			var r: Rect2 = _cell_rect(c, 2.5)
+			if ok:
+				var fill_c: Color = Color(1.0, 0.86, 0.24, 0.38 if is_hov else 0.18 * pulse)
+				var rim_c: Color = UiThemeV2.COL_CRIT_GOLD if is_hov else UiThemeV2.COL_SUCCESS
+				UiThemeV2.draw_rounded_box(_overlay_layer, r, fill_c, rim_c, 11.0, 3.2 if is_hov else 2.0)
+			elif is_hov:
+				UiThemeV2.draw_rounded_box(_overlay_layer, r, Color(0.90, 0.26, 0.22, 0.28), UiThemeV2.COL_DANGER, 11.0, 2.4)
 
 
 func _draw_drag_ghost_overlay() -> void:

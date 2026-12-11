@@ -107,15 +107,16 @@ func _layout_ui() -> void:
 		_btn_back.size = Vector2(124.0, 42.0)
 
 	_card_rects.clear()
-	var top_y: float = 92.0
-	var bottom_reserve: float = 110.0
+	var top_y: float = 88.0
+	var bottom_reserve: float = 104.0
 	var avail_h: float = maxf(680.0, h - top_y - bottom_reserve)
-	var gap: float = clampf(floorf((avail_h - 960.0) * 0.08) + 16.0, 14.0, 28.0)
-	var card_h: float = floorf((avail_h - gap * 2.0) / 3.0)
-	card_h = clampf(card_h, 250.0, 368.0)
-	var used_h: float = card_h * 3.0 + gap * 2.0
+	var chef_ids: Array[String] = catalog.get_all_chef_ids() if catalog != null else ["bobo", "lulu", "afu", "ajiao"]
+	var cnt: int = maxi(1, chef_ids.size())
+	var gap: float = clampf(floorf((avail_h - 980.0) * 0.05) + 12.0, 10.0, 20.0)
+	var card_h: float = floorf((avail_h - gap * float(cnt - 1)) / float(cnt))
+	card_h = clampf(card_h, 212.0, 290.0)
+	var used_h: float = card_h * float(cnt) + gap * float(cnt - 1)
 	var start_y: float = top_y + maxf(0.0, floorf((avail_h - used_h) * 0.45))
-	var chef_ids: Array[String] = ["bobo", "lulu", "afu"]
 	for i: int in range(chef_ids.size()):
 		_card_rects[chef_ids[i]] = Rect2(Vector2(pad_x, start_y + float(i) * (card_h + gap)), Vector2(inner_w, card_h))
 
@@ -217,12 +218,12 @@ func _draw() -> void:
 		bonus_g = int(profile.get_active_bonuses().get("bonus_gold", 0))
 	var tip_r := Rect2(Vector2(w - 178.0, 22.0), Vector2(158.0, 36.0))
 	UiThemeV2.draw_rounded_box(self, tip_r, Color(1.0, 0.955, 0.80, 0.96), UiThemeV2.RARITY_LEGEND_BORDER, 14.0, 2.0)
-	draw_string(f_bold, Vector2(tip_r.position.x + 6.0, tip_r.position.y + 24.0), "天赋金币 +%d" % bonus_g if bonus_g > 0 else "3位特色主厨", HORIZONTAL_ALIGNMENT_CENTER, tip_r.size.x - 12.0, 14, UiThemeV2.COCOA_DARK)
+	draw_string(f_bold, Vector2(tip_r.position.x + 6.0, tip_r.position.y + 24.0), "天赋金币 +%d" % bonus_g if bonus_g > 0 else "4位特色主厨", HORIZONTAL_ALIGNMENT_CENTER, tip_r.size.x - 12.0, 14, UiThemeV2.COCOA_DARK)
 
 	if catalog == null:
 		return
 
-	for cid: String in ["bobo", "lulu", "afu"]:
+	for cid: String in catalog.get_all_chef_ids():
 		if not _card_rects.has(cid):
 			continue
 		var rect: Rect2 = _card_rects[cid] as Rect2
@@ -281,36 +282,41 @@ func _draw_chef_card(rect: Rect2, chef: V2Types.ChefDef, f_bold: Font, f_reg: Fo
 	UiThemeV2.draw_rounded_box(self, clr_r, UiThemeV2.CREAM_WARM, UiThemeV2.COCOA_MID, 10.0, 1.5)
 	draw_string(f_bold, Vector2(clr_r.position.x, clr_r.position.y + 18.0), clr_lbl, HORIZONTAL_ALIGNMENT_CENTER, clr_r.size.x, 11, UiThemeV2.COCOA_DARK)
 
-	# Passive + Ultimate description box
-	var desc_box := Rect2(Vector2(lx, rect.position.y + 84.0), Vector2(left_w, 94.0))
+	# Passive + Ultimate description box (compact responsive height for 4-chef layout)
+	var is_compact: bool = rect.size.y < 268.0
+	var desc_y: float = rect.position.y + 78.0
+	var desc_h: float = 68.0 if is_compact else 88.0
+	var desc_box := Rect2(Vector2(lx, desc_y), Vector2(left_w, desc_h))
 	UiThemeV2.draw_rounded_box(self, desc_box, Color(1.0, 0.972, 0.922, 0.95), UiThemeV2.WOOD_LIGHT, 12.0, 1.6)
 	var clean_desc: String = UiThemeV2.strip_emojis(chef.passive_desc)
 	if not chef.ult_name.is_empty():
 		clean_desc += "\n【必杀·%s】%s" % [chef.ult_name, chef.ult_desc]
-	UiThemeV2.draw_cjk_multiline(self, f_reg, Vector2(desc_box.position.x + 10.0, desc_box.position.y + 20.0), clean_desc, HORIZONTAL_ALIGNMENT_LEFT, desc_box.size.x - 20.0, 13, 4, UiThemeV2.COCOA_DARK)
+	UiThemeV2.draw_cjk_multiline(self, f_reg, Vector2(desc_box.position.x + 10.0, desc_box.position.y + 17.0), clean_desc, HORIZONTAL_ALIGNMENT_LEFT, desc_box.size.x - 20.0, 11 if is_compact else 12, 3 if is_compact else 4, UiThemeV2.COCOA_DARK)
 
 	# Starter dishes row
-	var sd_y: float = rect.end.y - 102.0
-	draw_string(f_bold, Vector2(lx, sd_y + 16.0), "初始招牌料理：", HORIZONTAL_ALIGNMENT_LEFT, left_w, 14, UiThemeV2.COCOA_MID)
+	var chip_h: float = 48.0 if is_compact else 58.0
+	var sd_y: float = rect.end.y - (chip_h + 24.0)
+	draw_string(f_bold, Vector2(lx, sd_y + 12.0), "初始招牌料理：", HORIZONTAL_ALIGNMENT_LEFT, left_w, 12 if is_compact else 14, UiThemeV2.COCOA_MID)
 	var dx: float = lx
 	for did: String in chef.starter_dishes:
 		var def: V2Types.DishDef = catalog.get_dish(did)
 		if def == null:
 			continue
 		var chip_w: float = floorf((left_w - 10.0) * 0.5)
-		var chip := Rect2(Vector2(dx, sd_y + 24.0), Vector2(chip_w, 60.0))
-		UiThemeV2.draw_rounded_box(self, chip, UiThemeV2.CREAM_BG, UiThemeV2.WOOD_MID, 12.0, 1.8)
-		var icon_r := Rect2(chip.position + Vector2(6.0, 6.0), Vector2(48.0, 48.0))
+		var chip := Rect2(Vector2(dx, sd_y + 18.0), Vector2(chip_w, chip_h))
+		UiThemeV2.draw_rounded_box(self, chip, UiThemeV2.CREAM_BG, UiThemeV2.WOOD_MID, 11.0, 1.8)
+		var ic_sz: float = chip_h - 10.0
+		var icon_r := Rect2(chip.position + Vector2(5.0, 5.0), Vector2(ic_sz, ic_sz))
 		var tex: Texture2D = UiThemeV2.load_texture_cached(def.sprite_path)
 		if tex != null:
 			draw_texture_rect(tex, icon_r, false)
-		draw_string(f_bold, Vector2(chip.position.x + 58.0, chip.position.y + 28.0), def.display_name, HORIZONTAL_ALIGNMENT_LEFT, chip_w - 64.0, 15, UiThemeV2.COCOA_DARK)
+		draw_string(f_bold, Vector2(chip.position.x + ic_sz + 9.0, chip.position.y + (21.0 if is_compact else 26.0)), def.display_name, HORIZONTAL_ALIGNMENT_LEFT, chip_w - ic_sz - 14.0, 13 if is_compact else 15, UiThemeV2.COCOA_DARK)
 		var shape_txt: String = "1×1"
 		if def.shape_kind == V2Types.ShapeKind.BAR_1X2:
 			shape_txt = "1×2"
 		elif def.shape_kind == V2Types.ShapeKind.L_3:
 			shape_txt = "L形3格"
-		draw_string(f_reg, Vector2(chip.position.x + 58.0, chip.position.y + 48.0), "%s · %.1fs" % [shape_txt, def.cooldown], HORIZONTAL_ALIGNMENT_LEFT, chip_w - 64.0, 12, UiThemeV2.COCOA_MID)
+		draw_string(f_reg, Vector2(chip.position.x + ic_sz + 9.0, chip.position.y + (39.0 if is_compact else 46.0)), "%s · %.1fs" % [shape_txt, def.cooldown], HORIZONTAL_ALIGNMENT_LEFT, chip_w - ic_sz - 14.0, 11 if is_compact else 12, UiThemeV2.COCOA_MID)
 		dx += chip_w + 10.0
 
 	# Right Column: Authentic 6x5 Mini Bento Grid Preview

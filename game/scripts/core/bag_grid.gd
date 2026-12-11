@@ -391,6 +391,16 @@ func merge_items(source: V2Types.DishInstance, target: V2Types.DishInstance) -> 
 		target.paid_cost = target.paid_cost + source.paid_cost
 	else:
 		target.paid_cost = -1
+	# Inherit distinct garnishes from merged copy up to MAX_GARNISHES_PER_DISH
+	for gid: String in source.garnishes:
+		if target.garnishes.size() >= V2Types.MAX_GARNISHES_PER_DISH:
+			break
+		if not target.garnishes.has(gid):
+			target.garnishes.append(gid)
+	if target.garnishes.has("garnish_aroma") and target.extra_star_offsets.is_empty():
+		for ex_off: Vector2i in source.extra_star_offsets:
+			if not target.extra_star_offsets.has(ex_off):
+				target.extra_star_offsets.append(ex_off)
 	return true
 
 
@@ -459,21 +469,184 @@ func get_all_items() -> Array[V2Types.DishInstance]:
 	return arr
 
 
-# --- Star-Slot Synergy Graph ---
+# --- Star-Slot Synergy & Wok-Hei Relay Graph ---
+
+func get_effective_star_offsets(inst: V2Types.DishInstance) -> Array[Vector2i]:
+	if inst == null or catalog == null:
+		return []
+	var def: V2Types.DishDef = catalog.get_dish(inst.dish_id)
+	if def == null:
+		return []
+	var out: Array[Vector2i] = def.star_offsets.duplicate()
+	for ex: Vector2i in inst.extra_star_offsets:
+		if not out.has(ex):
+			out.append(ex)
+	return out
+
 
 func get_star_cells(inst: V2Types.DishInstance) -> Array[Vector2i]:
 	if inst == null or inst.grid_pos.x < 0:
 		return []
 	var def: V2Types.DishDef = catalog.get_dish(inst.dish_id)
-	if def == null or def.star_offsets.is_empty():
+	if def == null:
 		return []
-	var rotated: Array[Vector2i] = V2Types.rotate_star_offsets(def.star_offsets, def.shape_kind, inst.rotation)
+	var eff_offsets: Array[Vector2i] = get_effective_star_offsets(inst)
+	if eff_offsets.is_empty():
+		return []
+	var rotated: Array[Vector2i] = V2Types.rotate_star_offsets(eff_offsets, def.shape_kind, inst.rotation)
 	var out: Array[Vector2i] = []
 	for off: Vector2i in rotated:
 		var world_c: Vector2i = inst.grid_pos + off
 		if is_in_bounds(world_c):
 			out.append(world_c)
 	return out
+
+
+func get_relay_cells(inst: V2Types.DishInstance) -> Array[Vector2i]:
+	if inst == null or inst.grid_pos.x < 0 or catalog == null:
+		return []
+	var def: V2Types.DishDef = catalog.get_dish(inst.dish_id)
+	if def == null or def.relay_offsets.is_empty() or def.relay_cd_boost <= 0.0:
+		return []
+	var rotated: Array[Vector2i] = V2Types.rotate_star_offsets(def.relay_offsets, def.shape_kind, inst.rotation)
+	var out: Array[Vector2i] = []
+	for off: Vector2i in rotated:
+		var world_c: Vector2i = inst.grid_pos + off
+		if is_in_bounds(world_c):
+			out.append(world_c)
+	return out
+
+
+func get_relay_targets(inst: V2Types.DishInstance) -> Array[V2Types.DishInstance]:
+	if inst == null or inst.grid_pos.x < 0:
+		return []
+	var found: Dictionary = {}
+	for rc: Vector2i in get_relay_cells(inst):
+		var nb: V2Types.DishInstance = get_item_at(rc)
+		if nb != null and nb.uid != inst.uid:
+			found[nb.uid] = nb
+	var out: Array[V2Types.DishInstance] = []
+	for key: Variant in found.keys():
+		out.append(found[key] as V2Types.DishInstance)
+	out.sort_custom(_sort_items)
+	return out
+
+
+func get_all_relay_links() -> Array[Dictionary]:
+	var links: Array[Dictionary] = []
+	for inst: V2Types.DishInstance in get_all_board_items():
+		var def: V2Types.DishDef = catalog.get_dish(inst.dish_id)
+		if def == null or def.relay_offsets.is_empty() or def.relay_cd_boost <= 0.0:
+			continue
+		for tgt: V2Types.DishInstance in get_relay_targets(inst):
+			links.append({
+				"source_uid": inst.uid,
+				"target_uid": tgt.uid,
+				"boost": def.relay_cd_boost,
+			})
+	return links
+
+
+# --- Dish Garnishes (Zero-Slot Flavor Enchantments) ---
+
+func can_apply_garnish(inst: V2Types.DishInstance, garnish_id: String) -> bool:
+	if inst == null or catalog == null:
+		return false
+	if catalog.get_garnish(garnish_id) == null:
+		return false
+	if inst.garnishes.size() >= V2Types.MAX_GARNISHES_PER_DISH:
+		return false
+	if inst.garnishes.has(garnish_id):
+		return false
+	return true
+
+
+func _weld_extra_star_offset(inst: V2Types.DishInstance, rng: RandomNumberGenerator = null) -> bool:
+	if inst == null or catalog == null:
+		return false
+	var def: V2Types.DishDef = catalog.get_dish(inst.dish_id)
+	if def == null:
+		return false
+	var base_cells: Array[Vector2i] = V2Types.shape_base_cells(def.shape_kind)
+	var existing: Array[Vector2i] = get_effective_star_offsets(inst)
+	var candidates: Array[Vector2i] = []
+	for bc: Vector2i in base_cells:
+		for d: Vector2i in V2Types.ORTHO_DIRS:
+			var cand: Vector2i = bc + d
+			if not base_cells.has(cand) and not existing.has(cand) and not candidates.has(cand):
+				candidates.append(cand)
+	if candidates.is_empty():
+		return false
+	var idx: int = rng.randi_range(0, candidates.size() - 1) if rng != null else 0
+	inst.extra_star_offsets.append(candidates[idx])
+	return true
+
+
+func apply_garnish_to_dish(inst: V2Types.DishInstance, garnish_id: String, rng: RandomNumberGenerator = null) -> bool:
+	if not can_apply_garnish(inst, garnish_id):
+		return false
+	inst.garnishes.append(garnish_id)
+	if garnish_id == "garnish_aroma":
+		_weld_extra_star_offset(inst, rng)
+	return true
+
+
+# --- Course Menu Synergies (5 Board-Wide Set Bonuses) ---
+
+func compute_course_synergies() -> Array[Dictionary]:
+	var board_items: Array[V2Types.DishInstance] = get_all_board_items()
+	var cnt_bakery: int = 0
+	var cnt_dessert: int = 0
+	var cnt_spice: int = 0
+	var cnt_fortune: int = 0
+	var occupied_cells: int = 0
+
+	for inst: V2Types.DishInstance in board_items:
+		var def: V2Types.DishDef = catalog.get_dish(inst.dish_id)
+		if def == null:
+			continue
+		match def.archetype:
+			V2Types.Archetype.BAKERY:
+				cnt_bakery += 1
+			V2Types.Archetype.DESSERT:
+				cnt_dessert += 1
+			V2Types.Archetype.SPICE:
+				cnt_spice += 1
+			V2Types.Archetype.FORTUNE:
+				cnt_fortune += 1
+		occupied_cells += get_item_cells(inst).size()
+
+	var distinct_arch: int = (1 if cnt_bakery > 0 else 0) + (1 if cnt_dessert > 0 else 0) + (1 if cnt_spice > 0 else 0) + (1 if cnt_fortune > 0 else 0)
+	var dish_count: int = board_items.size()
+	var chef_select_ok: bool = (dish_count >= 1 and dish_count <= 5 and occupied_cells >= 14)
+
+	var out: Array[Dictionary] = []
+	var rows: Array[Array] = [
+		["course_bakery", cnt_bakery >= 4, cnt_bakery, 4, "%d/4" % cnt_bakery],
+		["course_dessert", cnt_dessert >= 4, cnt_dessert, 4, "%d/4" % cnt_dessert],
+		["course_spice", cnt_spice >= 4, cnt_spice, 4, "%d/4" % cnt_spice],
+		["course_feast", distinct_arch >= 4, distinct_arch, 4, "%d/4系" % distinct_arch],
+		["course_chef_select", chef_select_ok, occupied_cells, 14, "%d菜·%d/14格" % [dish_count, occupied_cells]],
+	]
+	for r: Array in rows:
+		var sid: String = str(r[0])
+		out.append({
+			"id": sid,
+			"def": catalog.get_course_synergy(sid) if catalog != null else null,
+			"active": bool(r[1]),
+			"progress": int(r[2]),
+			"target": int(r[3]),
+			"status_text": str(r[4]),
+		})
+	return out
+
+
+func get_active_synergy_ids() -> Array[String]:
+	var ids: Array[String] = []
+	for s: Dictionary in compute_course_synergies():
+		if bool(s.get("active", false)):
+			ids.append(str(s.get("id", "")))
+	return ids
 
 
 func get_star_targets(inst: V2Types.DishInstance) -> Array[V2Types.DishInstance]:
@@ -551,6 +724,13 @@ func execute_fusion_link(link: V2Types.FusionLink, new_uid: int) -> V2Types.Dish
 	var rot_a: int = a.rotation
 	var fused_star: int = maxi(a.star, b.star)
 	var fused_perm: float = a.perm_dmg_bonus + b.perm_dmg_bonus
+	var inherited_garnishes: Array[String] = []
+	for g_a: String in a.garnishes:
+		if inherited_garnishes.size() < V2Types.MAX_GARNISHES_PER_DISH and not inherited_garnishes.has(g_a):
+			inherited_garnishes.append(g_a)
+	for g_b: String in b.garnishes:
+		if inherited_garnishes.size() < V2Types.MAX_GARNISHES_PER_DISH and not inherited_garnishes.has(g_b):
+			inherited_garnishes.append(g_b)
 
 	remove_anywhere(a.uid)
 	remove_anywhere(b.uid)
@@ -561,6 +741,9 @@ func execute_fusion_link(link: V2Types.FusionLink, new_uid: int) -> V2Types.Dish
 	fused.star = fused_star
 	fused.rotation = rot_a
 	fused.perm_dmg_bonus = fused_perm
+	fused.garnishes = inherited_garnishes
+	if fused.garnishes.has("garnish_aroma"):
+		_weld_extra_star_offset(fused, null)
 
 	# Prefer placing onto the exact freed cells of ingredients A or B
 	var anchors: Array[Vector2i] = [pos_a, pos_b]
@@ -590,7 +773,7 @@ func upgrade_random_normal_cells(count: int, rng: RandomNumberGenerator) -> Arra
 		if int(cells[k]) == V2Types.CellKind.NORMAL:
 			normals.append(k as Vector2i)
 	var upgraded: Array[Vector2i] = []
-	var kinds: Array[int] = [V2Types.CellKind.HASTE, V2Types.CellKind.SWEET, V2Types.CellKind.FORTUNE]
+	var kinds: Array[int] = [V2Types.CellKind.HASTE, V2Types.CellKind.SWEET, V2Types.CellKind.FORTUNE, V2Types.CellKind.SPICE_GRILL]
 	while upgraded.size() < count and not normals.is_empty():
 		var idx: int = rng.randi_range(0, normals.size() - 1) if rng != null else 0
 		var pos: Vector2i = normals[idx]
@@ -650,6 +833,7 @@ func compute_dish_live_stats(
 	var haste_cells: int = count_item_cell_kind(inst, V2Types.CellKind.HASTE) if on_board else 0
 	var sweet_cells: int = count_item_cell_kind(inst, V2Types.CellKind.SWEET) if on_board else 0
 	var fort_cells: int = count_item_cell_kind(inst, V2Types.CellKind.FORTUNE) if on_board else 0
+	var spice_cells: int = count_item_cell_kind(inst, V2Types.CellKind.SPICE_GRILL) if on_board else 0
 
 	var cell_haste: float = minf(0.30, float(haste_cells) * 0.15)
 	if cell_haste > 0.001:
@@ -658,11 +842,42 @@ func compute_dish_live_stats(
 		buff_sources.append("糖霜托盘 (开战+%d盾)" % (sweet_cells * 6))
 	if fort_cells > 0:
 		buff_sources.append("聚宝木盒 (战后+%d金)" % fort_cells)
+	if spice_cells > 0:
+		incoming_spice += spice_cells
+		buff_sources.append("猛火铁板 (+%d辛香)" % spice_cells)
+
+	var garnish_haste: float = 0.0
+	var garnish_dmg: float = 0.0
+	var garnish_shield: float = 0.0
+	for gid: String in inst.garnishes:
+		var gdef: V2Types.GarnishDef = catalog.get_garnish(gid)
+		if gdef != null:
+			buff_sources.append("附魔·%s" % gdef.display_name)
+		match gid:
+			"garnish_pepper":
+				garnish_haste += 0.14
+				garnish_dmg += 4.0 * scale
+			"garnish_chili":
+				incoming_spice += 2
+			"garnish_honey":
+				garnish_shield += 6.0 * scale
+			"garnish_aroma":
+				var has_innate_star: bool = (
+					def.star_haste_to_neighbors > 0.0
+					or def.star_dmg_to_neighbors > 0.0
+					or def.star_spice_to_neighbors > 0
+					or def.star_self_dmg_per_filled > 0.0
+					or def.star_self_haste_per_filled > 0.0
+					or def.star_neighbor_perm_growth > 0.0
+				)
+				if not has_innate_star and star_targets.size() > 0:
+					garnish_haste += float(star_targets.size()) * 0.10
+					garnish_dmg += float(star_targets.size()) * 3.0 * scale
 
 	var self_star_haste: float = float(star_targets.size()) * def.star_self_haste_per_filled
 	var self_star_dmg: float = float(star_targets.size()) * def.star_self_dmg_per_filled * scale
 	var relic_haste: float = 0.14 if relics.has("turbo_oven") else 0.0
-	var total_haste: float = cell_haste + incoming_haste + self_star_haste + relic_haste
+	var total_haste: float = cell_haste + incoming_haste + self_star_haste + relic_haste + garnish_haste
 
 	var base_cd: float = maxf(0.65, def.cooldown)
 	var eff_cd: float = base_cd / maxf(0.35, 1.0 + total_haste)
@@ -671,12 +886,17 @@ func compute_dish_live_stats(
 	var chef_mult: float = 1.0
 	if chef != null and chef.id == "afu":
 		chef_mult += minf(0.48, float(int(maxi(0, held_gold) / 8)) * 0.08)
+	var syn_mult: float = 1.0
+	if on_board and get_item_cells(inst).size() >= 2 and get_active_synergy_ids().has("course_chef_select"):
+		syn_mult = 1.28
+		buff_sources.append("主厨精选 (+28%伤/+20%暴)")
 
 	var base_dmg: float = def.base_damage * scale
-	var flat_bonus: float = inst.perm_dmg_bonus + incoming_dmg + self_star_dmg
-	var eff_total_dmg: float = (base_dmg + flat_bonus) * fusion_mult * chef_mult
+	var flat_bonus: float = inst.perm_dmg_bonus + incoming_dmg + self_star_dmg + garnish_dmg
+	var eff_total_dmg: float = (base_dmg + flat_bonus) * fusion_mult * chef_mult * syn_mult
 	var hits: int = maxi(1, def.hit_count)
-	var eff_shield: float = def.shield_gain * scale * fusion_mult * (1.25 if relics.has("sweet_fortress") else 1.0)
+	var eff_shield: float = (def.shield_gain * scale * fusion_mult + garnish_shield) * (1.25 if relics.has("sweet_fortress") else 1.0)
+	var relay_targets: Array[V2Types.DishInstance] = get_relay_targets(inst) if on_board else []
 
 	return {
 		"on_board": on_board,
@@ -691,7 +911,10 @@ func compute_dish_live_stats(
 		"eff_shield": eff_shield,
 		"extra_spice": incoming_spice,
 		"filled_stars": star_targets.size(),
-		"total_stars": def.star_offsets.size(),
+		"total_stars": get_effective_star_offsets(inst).size(),
+		"relay_boost_pct": int(roundf(def.relay_cd_boost * 100.0)),
+		"relay_targets_count": relay_targets.size(),
+		"garnishes": inst.garnishes.duplicate(),
 		"buff_sources": buff_sources,
 	}
 

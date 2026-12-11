@@ -169,9 +169,9 @@ func _layout_modal() -> void:
 	# Layout Chef Selector Pills ONLY for GAME_OVER (VICTORY has Endless/Lobby buttons, no restart!)
 	_chef_pill_rects.clear()
 	if current_view == ModalView.GAME_OVER:
-		var c_ids: Array[String] = ["bobo", "lulu", "afu"]
-		var pill_gap: float = 12.0
-		var pill_w: float = (card_w - 56.0 - pill_gap * 2.0) / 3.0
+		var c_ids: Array[String] = ["bobo", "lulu", "afu", "ajiao"]
+		var pill_gap: float = 8.0
+		var pill_w: float = (card_w - 56.0 - pill_gap * float(c_ids.size() - 1)) / float(c_ids.size())
 		var py: float = _card_rect.end.y - 160.0
 		for i: int in range(c_ids.size()):
 			_chef_pill_rects[c_ids[i]] = Rect2(Vector2(_card_rect.position.x + 28.0 + float(i) * (pill_w + pill_gap), py), Vector2(pill_w, 46.0))
@@ -436,6 +436,19 @@ func _draw_recap_view(ease_p: float) -> void:
 	]
 	draw_string(f_bold, Vector2(g_box.position.x + 36.0, g_box.position.y + 26.5), g_line, HORIZONTAL_ALIGNMENT_LEFT, g_box.size.x - 42.0, 13, UiThemeV2.COCOA_DARK)
 	y += 68.0
+
+	# 2b. Customer Bounty Order Result Strip (Stage 2-9)
+	var raw_bounty: Variant = commit_info.get("bounty_result", {})
+	if raw_bounty is Dictionary and bool((raw_bounty as Dictionary).get("had_bounty", false)):
+		var br: Dictionary = raw_bounty as Dictionary
+		var b_done: bool = bool(br.get("completed", false))
+		var b_rect := Rect2(Vector2(x0, y), Vector2(cw, 36.0))
+		var b_bg: Color = Color(0.92, 0.985, 0.91, 0.98) if b_done else Color(0.96, 0.93, 0.88, 0.92)
+		var b_rim: Color = UiThemeV2.COL_SUCCESS if b_done else UiThemeV2.WOOD_MID
+		UiThemeV2.draw_rounded_box(self, b_rect, b_bg, b_rim, 11.0, 1.8)
+		var b_txt: String = "悬赏达成！【%s】→ %s" % [str(br.get("title", "")), str(br.get("reward_text", ""))] if b_done else "本关悬赏【%s】未达成（%s）" % [str(br.get("title", "")), str(br.get("desc", ""))]
+		draw_string(f_bold, Vector2(b_rect.position.x + 12.0, b_rect.position.y + 23.0), b_txt, HORIZONTAL_ALIGNMENT_CENTER, b_rect.size.x - 24.0, 13, UiThemeV2.COL_SUCCESS.darkened(0.22) if b_done else UiThemeV2.COCOA_MID)
+		y += 44.0
 
 	# 3. Post-Battle Legendary Fusion Reveal Showcase (if any forged!)
 	if not _newly_fused.is_empty():
@@ -721,9 +734,10 @@ func _draw_end_summary_view(is_victory: bool) -> void:
 		# Chef selector pills above Restart button (GAME_OVER only)
 		draw_string(f_bold, Vector2(x0, _card_rect.end.y - 172.0), "下局出战主厨选择：", HORIZONTAL_ALIGNMENT_LEFT, cw, 13, UiThemeV2.COCOA_MID)
 		var labels: Dictionary = {
-			"bobo": "波波 · 烘焙火球",
-			"lulu": "露露 · 甜点反伤",
-			"afu": "阿福 · 招财暴击",
+			"bobo": "波波 · 烘焙",
+			"lulu": "露露 · 甜点",
+			"afu": "阿福 · 招财",
+			"ajiao": "阿椒 · 辛香",
 		}
 		for cid_key: Variant in _chef_pill_rects.keys():
 			var cid: String = str(cid_key)

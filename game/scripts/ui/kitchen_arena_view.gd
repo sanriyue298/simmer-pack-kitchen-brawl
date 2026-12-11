@@ -264,6 +264,14 @@ func set_auto_ult_state(enabled: bool) -> void:
 	_refresh_ult_buttons()
 
 
+var active_bounty: V2Types.BountyOrder = null
+
+
+func set_bounty_order(b: V2Types.BountyOrder) -> void:
+	active_bounty = b
+	queue_redraw()
+
+
 func setup_preview(
 	p_catalog: ItemCatalog,
 	p_chef: V2Types.ChefDef,
@@ -491,6 +499,15 @@ func handle_battle_events(events: Array[V2Types.BattleEvent], tile_pos_by_uid: D
 			"spice_tick":
 				_apply_customer_hit(ev.damage, false, true, "辛香灼烧")
 				_ticker_text = "辛香灼烧触发! 食客饱食度 +%d" % int(roundf(ev.damage))
+			"synergy_proc":
+				if ev.damage > 0.5:
+					var syn_start: Vector2 = chef_pos + Vector2(36.0, -14.0)
+					if tile_pos_by_uid.has(ev.source_uid):
+						syn_start = (tile_pos_by_uid[ev.source_uid] as Vector2) - global_position
+					_spawn_food_projectile(syn_start, cust_pos, ev.dish_id, ev.damage, true, true, ev.note)
+				else:
+					_spawn_floater(chef_pos + Vector2(0.0, -56.0), ev.note, UiThemeV2.COL_CRIT_GOLD, 16, false)
+				_ticker_text = ev.note
 			"stamina_stall":
 				if _stamina_flash <= 0.12 and audio != null:
 					audio.play_error()
@@ -1624,8 +1641,23 @@ func _draw_status_strip(w: float, h: float) -> void:
 
 func _draw_bottom_ticker(w: float, h: float) -> void:
 	var f_reg: Font = UiThemeV2.get_font_regular()
+	var f_bold: Font = UiThemeV2.get_font_bold()
 	var bar_h: float = 30.0
 	var bar_rect := Rect2(Vector2(14.0, h - bar_h - 8.0), Vector2(w - 28.0, bar_h))
+	if active_bounty != null and not battle_active:
+		var rew_lbl: String = "奖调味瓶" if active_bounty.reward_kind == "garnish" else ("奖+%d金" % active_bounty.reward_gold)
+		var b_txt: String = "【悬赏·%s】%s（%s）" % [active_bounty.title, active_bounty.desc, rew_lbl]
+		UiThemeV2.draw_rounded_box(self, bar_rect, Color(0.38, 0.21, 0.08, 0.92), UiThemeV2.COL_CRIT_GOLD, 10.0, 1.8)
+		draw_string(
+			f_bold,
+			Vector2(bar_rect.position.x + 12.0, bar_rect.position.y + 20.5),
+			b_txt,
+			HORIZONTAL_ALIGNMENT_CENTER,
+			bar_rect.size.x - 24.0,
+			13,
+			UiThemeV2.COL_CRIT_GOLD
+		)
+		return
 	UiThemeV2.draw_rounded_box(self, bar_rect, Color(0.32, 0.20, 0.14, 0.86), UiThemeV2.WOOD_MID, 10.0, 1.5)
 	draw_string(
 		f_reg,

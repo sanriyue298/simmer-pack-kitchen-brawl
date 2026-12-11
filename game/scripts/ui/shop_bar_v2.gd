@@ -4,6 +4,9 @@ extends Control
 signal offer_buy_requested(offer_index: int)
 signal offer_lock_toggled(offer_index: int)
 signal offer_drag_started(offer_index: int, dish_def: V2Types.DishDef, global_pos: Vector2)
+signal garnish_offer_drag_started(offer_index: int, garnish_def: V2Types.GarnishDef, global_pos: Vector2)
+signal pantry_garnish_clicked(pantry_index: int)
+signal pantry_garnish_drag_started(pantry_index: int, garnish_def: V2Types.GarnishDef, global_pos: Vector2)
 signal storage_dish_clicked(uid: int)
 signal storage_drag_started(inst: V2Types.DishInstance, global_pos: Vector2)
 signal reroll_requested()
@@ -25,6 +28,7 @@ var _dragged_storage_uid: int = -1
 var _offer_rects: Array[Rect2] = []
 var _lock_rects: Array[Rect2] = []
 var _storage_rects: Array[Rect2] = []
+var _pantry_rects: Array[Rect2] = []
 var _storage_panel_rect: Rect2 = Rect2()
 var _sell_zone_rect: Rect2 = Rect2()
 
@@ -90,10 +94,10 @@ func _layout_zones() -> void:
 		_btn_battle.position = Vector2(battle_x, top_y)
 		_btn_battle.size = Vector2(battle_w, top_h)
 
-	# Row 2: 5 Shop Offers (adapts smoothly to both 16:9 and tall 20:9 phones)
+	# Row 2: 6 Shop Offers (4 dishes + 1 pouch + 1 garnish bottle)
 	_offer_rects.clear()
 	_lock_rects.clear()
-	var card_gap: float = 8.0
+	var card_gap: float = 6.0
 	var card_y: float = 58.0
 	var card_h: float = clampf(h * 0.49, 152.0, 206.0)
 	var total_cards: int = RunStateV2.SHOP_TOTAL_SLOTS
@@ -261,6 +265,21 @@ func _gui_input(event: InputEvent) -> void:
 					accept_event()
 					return
 
+			# 2b. Check owned Garnish Pantry chips in bench header
+			for pi: int in range(mini(_pantry_rects.size(), run_state.garnish_pantry.size())):
+				if _pantry_rects[pi].has_point(mb.position):
+					var gid_p: String = run_state.garnish_pantry[pi]
+					var gdef_p: V2Types.GarnishDef = run_state.catalog.get_garnish(gid_p)
+					if gdef_p != null:
+						hover_hint_changed.emit("【调味架】%s · 拖到盘面料理撒粉附魔！%s" % [gdef_p.display_name, UiThemeV2.strip_emojis(gdef_p.description)])
+					_press_kind = "pantry"
+					_press_idx = pi
+					_press_uid = -1
+					_press_start_global = get_global_mouse_position()
+					_press_dragged = false
+					accept_event()
+					return
+
 			# 3. Check 4 storage bench slots
 			for j: int in range(_storage_rects.size()):
 				if _storage_rects[j].has_point(mb.position):
@@ -282,6 +301,9 @@ func _gui_input(event: InputEvent) -> void:
 				elif _press_kind == "storage" and _press_uid >= 0 and _press_idx >= 0 and _press_idx < _storage_rects.size():
 					if _storage_rects[_press_idx].has_point(mb.position):
 						storage_dish_clicked.emit(_press_uid)
+				elif _press_kind == "pantry" and _press_idx >= 0 and _press_idx < _pantry_rects.size():
+					if _pantry_rects[_press_idx].has_point(mb.position):
+						pantry_garnish_clicked.emit(_press_idx)
 			_press_kind = ""
 			_press_idx = -1
 			_press_uid = -1
@@ -302,6 +324,18 @@ func _gui_input(event: InputEvent) -> void:
 							_press_dragged = true
 							offer_drag_started.emit(_press_idx, def, cur_g)
 							accept_event()
+					elif kind == "garnish" and not bool(offer.get("sold", false)) and run_state.gold >= cost:
+						var gdef: V2Types.GarnishDef = run_state.catalog.get_garnish(str(offer.get("item_id", "")))
+						if gdef != null:
+							_press_dragged = true
+							garnish_offer_drag_started.emit(_press_idx, gdef, cur_g)
+							accept_event()
+				elif _press_kind == "pantry" and _press_idx >= 0 and _press_idx < run_state.garnish_pantry.size():
+					var gdef2: V2Types.GarnishDef = run_state.catalog.get_garnish(run_state.garnish_pantry[_press_idx])
+					if gdef2 != null:
+						_press_dragged = true
+						pantry_garnish_drag_started.emit(_press_idx, gdef2, cur_g)
+						accept_event()
 				elif _press_kind == "storage" and _press_uid >= 0:
 					var inst: V2Types.DishInstance = run_state.grid.get_item_by_uid(_press_uid)
 					if inst != null:
@@ -325,6 +359,10 @@ func _emit_offer_hint(offer: Dictionary) -> void:
 		var pdef: V2Types.PouchDef = run_state.catalog.get_pouch(item_id)
 		if pdef != null:
 			hover_hint_changed.emit("【格子袋】%s (%d金) · %s" % [pdef.display_name, int(offer.get("cost", pdef.cost)), UiThemeV2.strip_emojis(pdef.description)])
+	elif kind == "garnish":
+		var gdef: V2Types.GarnishDef = run_state.catalog.get_garnish(item_id)
+		if gdef != null:
+			hover_hint_changed.emit("【调味瓶】%s (%d金) · 拖到盘面料理撒粉附魔！%s" % [gdef.display_name, int(offer.get("cost", gdef.cost)), UiThemeV2.strip_emojis(gdef.description)])
 	else:
 		var def: V2Types.DishDef = run_state.catalog.get_dish(item_id)
 		if def != null:
@@ -441,6 +479,7 @@ func _draw_shop_offers() -> void:
 		var arch: int = -1
 		var dish_def: V2Types.DishDef = null
 		var pouch_def: V2Types.PouchDef = null
+		var garnish_def: V2Types.GarnishDef = null
 
 		if kind == "pouch":
 			pouch_def = run_state.catalog.get_pouch(item_id)
@@ -448,6 +487,11 @@ func _draw_shop_offers() -> void:
 				rarity = pouch_def.rarity
 				title = pouch_def.display_name
 				shape_kind = pouch_def.shape_kind
+		elif kind == "garnish":
+			garnish_def = run_state.catalog.get_garnish(item_id)
+			if garnish_def != null:
+				rarity = garnish_def.rarity
+				title = garnish_def.display_name
 		else:
 			dish_def = run_state.catalog.get_dish(item_id)
 			if dish_def != null:
@@ -480,7 +524,7 @@ func _draw_shop_offers() -> void:
 		UiThemeV2.draw_rounded_box(self, Rect2(r.position + Vector2(0.0, 3.0), r.size), card_border.darkened(0.24), Color(0, 0, 0, 0), 14.0, 0.0)
 		UiThemeV2.draw_rounded_box(self, r, bg_c, card_border, 14.0, bw)
 		# Subtle top header band by archetype or pouch cell color + delicate creamy top gloss
-		var band_col: Color = UiThemeV2.get_cell_accent(pouch_def.cell_kind) if pouch_def != null else UiThemeV2.get_archetype_color(arch)
+		var band_col: Color = UiThemeV2.get_cell_accent(pouch_def.cell_kind) if pouch_def != null else (UiThemeV2.get_accent_color(garnish_def.accent_key) if garnish_def != null else UiThemeV2.get_archetype_color(arch))
 		var band_r := Rect2(Vector2(r.position.x + 8.0, r.position.y + 3.0), Vector2(r.size.x - 16.0, 4.5))
 		UiThemeV2.draw_rounded_box(self, band_r, Color(band_col.r, band_col.g, band_col.b, 0.82), Color(0, 0, 0, 0), 2.5, 0.0)
 		UiThemeV2.draw_rounded_box(self, Rect2(Vector2(r.position.x + 12.0, r.position.y + 8.5), Vector2(r.size.x - 24.0, 3.0)), Color(1.0, 1.0, 1.0, 0.45), Color(0, 0, 0, 0), 2.0, 0.0)
@@ -515,9 +559,14 @@ func _draw_shop_offers() -> void:
 		if pouch_def != null:
 			_draw_pouch_preview_art(art_center, pouch_def)
 			# Dedicated pouch tag (shifts below lock icon when 50% OFF badge occupies top-right!)
-			var ptag := Rect2(Vector2(r.position.x + 5.0, r.position.y + 37.0), Vector2(48.0, 17.0)) if on_sale else Rect2(Vector2(r.position.x + 36.0, r.position.y + 10.0), Vector2(54.0, 18.0))
+			var ptag := Rect2(Vector2(r.position.x + 5.0, r.position.y + 37.0), Vector2(46.0, 17.0)) if on_sale else Rect2(Vector2(r.position.x + 34.0, r.position.y + 10.0), Vector2(48.0, 18.0))
 			UiThemeV2.draw_rounded_box(self, ptag, UiThemeV2.WOOD_DARK, UiThemeV2.COCOA_DARK, 6.5, 1.2)
 			draw_string(f_bold, Vector2(ptag.position.x, ptag.position.y + (12.5 if on_sale else 13.5)), "格子袋", HORIZONTAL_ALIGNMENT_CENTER, ptag.size.x, 9 if on_sale else 10, UiThemeV2.CREAM_BG)
+		elif garnish_def != null:
+			_draw_garnish_bottle_art(art_center, garnish_def)
+			var gtag := Rect2(Vector2(r.position.x + 5.0, r.position.y + 37.0), Vector2(46.0, 17.0)) if on_sale else Rect2(Vector2(r.position.x + 34.0, r.position.y + 10.0), Vector2(48.0, 18.0))
+			UiThemeV2.draw_rounded_box(self, gtag, band_col, UiThemeV2.COCOA_DARK, 6.5, 1.2)
+			draw_string(f_bold, Vector2(gtag.position.x, gtag.position.y + (12.5 if on_sale else 13.5)), "调味瓶", HORIZONTAL_ALIGNMENT_CENTER, gtag.size.x, 9 if on_sale else 10, UiThemeV2.CREAM_BG)
 		elif dish_def != null:
 			if offer_star >= 2:
 				draw_circle(art_center, 34.0, Color(1.0, 0.86, 0.28, 0.34))
@@ -555,6 +604,8 @@ func _draw_shop_offers() -> void:
 		var sub_txt: String = ""
 		if pouch_def != null:
 			sub_txt = V2Types.cell_kind_label(pouch_def.cell_kind)
+		elif garnish_def != null:
+			sub_txt = "不占格·拖撒"
 		elif dish_def != null:
 			sub_txt = "%s · %.1fs" % [V2Types.archetype_label(dish_def.archetype), dish_def.cooldown]
 		draw_string(UiThemeV2.get_font_regular(), Vector2(r.position.x + 4.0, sub_y), sub_txt, HORIZONTAL_ALIGNMENT_CENTER, r.size.x - 8.0, 11, UiThemeV2.COCOA_MID)
@@ -593,12 +644,31 @@ func _draw_pouch_preview_art(center: Vector2, pouch: V2Types.PouchDef) -> void:
 		icon_key = "sweet"
 	elif pouch.cell_kind == V2Types.CellKind.FORTUNE:
 		icon_key = "gold"
+	elif pouch.cell_kind == V2Types.CellKind.SPICE_GRILL:
+		icon_key = "spice"
 
 	for c: Vector2i in cells:
 		var cr := Rect2(origin + Vector2(float(c.x) * unit + 1.5, float(c.y) * unit + 1.5), Vector2(unit - 3.0, unit - 3.0))
 		UiThemeV2.draw_rounded_box(self, cr, fill_c, acc_c, 6.0, 2.0)
 		if not icon_key.is_empty():
 			UiThemeV2.draw_status_icon(self, icon_key, cr.get_center(), 6.5)
+
+
+func _draw_garnish_bottle_art(center: Vector2, gdef: V2Types.GarnishDef) -> void:
+	var acc: Color = UiThemeV2.get_accent_color(gdef.accent_key)
+	var f_bold: Font = UiThemeV2.get_font_bold()
+	# Cork stopper + bottle neck + rounded glass flask body
+	var cork := Rect2(center + Vector2(-8.0, -28.0), Vector2(16.0, 9.0))
+	UiThemeV2.draw_rounded_box(self, cork, UiThemeV2.WOOD_MID, UiThemeV2.COCOA_DARK, 3.0, 1.5)
+	var neck := Rect2(center + Vector2(-10.0, -20.0), Vector2(20.0, 9.0))
+	UiThemeV2.draw_rounded_box(self, neck, Color(0.98, 0.96, 0.90, 0.96), UiThemeV2.COCOA_DARK, 3.0, 1.5)
+	var body := Rect2(center + Vector2(-20.0, -12.0), Vector2(40.0, 38.0))
+	UiThemeV2.draw_rounded_box(self, body, acc.lightened(0.45), UiThemeV2.COCOA_DARK, 12.0, 2.2)
+	var liquid := Rect2(center + Vector2(-16.0, -2.0), Vector2(32.0, 24.0))
+	UiThemeV2.draw_rounded_box(self, liquid, acc, Color(0, 0, 0, 0), 8.0, 0.0)
+	draw_circle(center + Vector2(0.0, 10.0), 11.0, UiThemeV2.CREAM_BG)
+	draw_arc(center + Vector2(0.0, 10.0), 11.0, 0.0, TAU, 18, UiThemeV2.COCOA_DARK, 1.6, true)
+	draw_string(f_bold, Vector2(center.x - 10.0, center.y + 15.0), gdef.short_tag, HORIZONTAL_ALIGNMENT_CENTER, 20.0, 12, UiThemeV2.COCOA_DARK)
 
 
 func _draw_mini_shape_dots(origin: Vector2, shape_kind: int, col: Color) -> void:
@@ -667,6 +737,26 @@ func _draw_storage_bench() -> void:
 		12,
 		UiThemeV2.COL_SUCCESS.darkened(0.2) if _storage_hovered else UiThemeV2.COCOA_DARK
 	)
+
+	# Owned Garnish Pantry chips along right side of bench header (draggable onto board dishes!)
+	_pantry_rects.clear()
+	if not run_state.garnish_pantry.is_empty():
+		var chip_w: float = 42.0
+		var chip_h: float = 19.0
+		var chip_gap: float = 4.0
+		var show_p: int = mini(5, run_state.garnish_pantry.size())
+		var px_right: float = _storage_panel_rect.end.x - 8.0
+		var py: float = _storage_panel_rect.position.y + 3.0
+		for pi: int in range(show_p):
+			var gid_p: String = run_state.garnish_pantry[pi]
+			var gdef_p: V2Types.GarnishDef = run_state.catalog.get_garnish(gid_p)
+			var acc_p: Color = UiThemeV2.get_accent_color(gdef_p.accent_key) if gdef_p != null else UiThemeV2.COL_FORTUNE
+			var rx: float = px_right - float(show_p - pi) * chip_w - float(show_p - 1 - pi) * chip_gap
+			var pr := Rect2(Vector2(rx, py), Vector2(chip_w, chip_h))
+			_pantry_rects.append(pr)
+			UiThemeV2.draw_rounded_box(self, pr, acc_p, UiThemeV2.COCOA_DARK, 7.0, 1.4)
+			var lbl: String = "瓶·" + (gdef_p.short_tag if gdef_p != null else "调")
+			draw_string(f_bold, Vector2(pr.position.x, pr.position.y + 14.0), lbl, HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, 10, UiThemeV2.CREAM_BG)
 
 	for j: int in range(_storage_rects.size()):
 		var sr: Rect2 = _storage_rects[j]

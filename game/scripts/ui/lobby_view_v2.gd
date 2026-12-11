@@ -841,6 +841,8 @@ func _draw_chef_emblem(center: Vector2, radius: float, chef_id: String, accent: 
 				skey = "sweet"
 			elif chef_id == "afu":
 				skey = "gold"
+			elif chef_id == "ajiao":
+				skey = "spice"
 			var bc := center + Vector2(radius * 0.74, radius * 0.72)
 			draw_circle(bc, 13.0, UiThemeV2.CREAM_BG)
 			draw_arc(bc, 13.0, 0.0, TAU, 18, UiThemeV2.COCOA_DARK, 2.2, true)
@@ -857,6 +859,8 @@ func _draw_chef_emblem(center: Vector2, radius: float, chef_id: String, accent: 
 			skey = "sweet"
 		elif chef_id == "afu":
 			skey = "gold"
+		elif chef_id == "ajiao":
+			skey = "spice"
 		UiThemeV2.draw_status_icon(self, skey, center + Vector2(0.0, radius * 0.46), radius * 0.30)
 
 

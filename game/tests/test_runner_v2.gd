@@ -24,7 +24,7 @@ func _assert_eq(a: Variant, b: Variant, msg: String) -> void:
 
 
 func _initialize() -> void:
-	print("=== Simmer Pack v1.2.0 (Phase 1 Polish) Headless Test Suite ===")
+	print("=== Simmer Pack v2.0.0 Alpha (Phase 2) Headless Test Suite ===")
 	var catalog := ItemCatalog.new()
 
 	_test_catalog_and_assets(catalog)
@@ -37,6 +37,7 @@ func _initialize() -> void:
 	_test_m6_assets_safe_area_and_export(catalog)
 	_test_v110_fixes_mechanics_and_migration(catalog)
 	_test_v120_phase1_visuals_spring_and_undo(catalog)
+	_test_v200_phase2_innovations_and_migration(catalog)
 
 	print("=== Summary: %d passed, %d failed ===" % [_passed, _failed])
 	quit(0 if _failed == 0 else 1)
@@ -46,9 +47,11 @@ func _test_catalog_and_assets(catalog: ItemCatalog) -> void:
 	_assert_eq(catalog.get_all_base_dish_ids().size(), 20, "20 base dishes registered")
 	_assert_eq(catalog.get_all_fusion_dish_ids().size(), 12, "12 fusion legendary dishes registered")
 	_assert_eq(catalog.get_all_recipes().size(), 12, "12 cross-item recipes registered")
-	_assert_eq(catalog.get_all_pouch_ids().size(), 4, "4 bag pouches registered")
-	_assert_eq(catalog.get_all_chef_ids().size(), 3, "3 playable chefs registered")
+	_assert_eq(catalog.get_all_pouch_ids().size(), 5, "5 bag pouches registered (including pouch_spice)")
+	_assert_eq(catalog.get_all_chef_ids().size(), 4, "4 playable chefs registered (including ajiao)")
 	_assert_eq(catalog.get_all_relic_ids().size(), 8, "8 chef relics registered")
+	_assert_true(catalog.get_all_garnish_ids().size() >= 6, "At least 6 garnishes registered")
+	_assert_eq(catalog.get_all_course_synergy_ids().size(), 5, "5 course synergies registered")
 
 	var missing_sprites: int = 0
 	for id: String in catalog.get_all_dish_ids():
@@ -264,7 +267,7 @@ func _test_run_state_hearts_shop_and_save(catalog: ItemCatalog) -> void:
 
 func _test_multi_chef_balance_sim(catalog: ItemCatalog) -> void:
 	var t0: int = Time.get_ticks_msec()
-	var chefs: Array[String] = ["bobo", "lulu", "afu"]
+	var chefs: Array[String] = ["bobo", "lulu", "afu", "ajiao"]
 	var runs_per_chef: int = 30
 	var total_wins: int = 0
 	var total_runs: int = chefs.size() * runs_per_chef
@@ -286,26 +289,27 @@ func _test_multi_chef_balance_sim(catalog: ItemCatalog) -> void:
 			chef_stage_sum += int(sim_res["stage"])
 			total_battle_time += float(sim_res["battle_time"])
 			total_battles += int(sim_res["battles"])
-		print("  Chef %-4s (%d runs): WinRate=%.1f%% (%d/%d) | AvgStage=%.1f | AvgFusions=%.2f" % [
+		var c_wr: float = (float(chef_wins) / float(runs_per_chef)) * 100.0
+		print("  Chef %-5s (%d runs): WinRate=%.1f%% (%d/%d) | AvgStage=%.1f | AvgFusions=%.2f" % [
 			cid, runs_per_chef,
-			(float(chef_wins) / float(runs_per_chef)) * 100.0,
-			chef_wins, runs_per_chef,
+			c_wr, chef_wins, runs_per_chef,
 			float(chef_stage_sum) / float(runs_per_chef),
 			float(chef_fusions) / float(runs_per_chef),
 		])
+		_assert_true(c_wr >= 45.0 and c_wr <= 75.0, "Chef %s 0-star 0-talent win rate in healthy band 45..75%% (got=%.1f%%)" % [cid, c_wr])
 
 	var elapsed_ms: int = Time.get_ticks_msec() - t0
 	var overall_wr: float = (float(total_wins) / float(total_runs)) * 100.0
 	var avg_dur: float = total_battle_time / float(maxi(1, total_battles))
 	var avg_fus: float = float(total_fusions_all) / float(total_runs)
-	print("90-Run Multi-Chef Sim (%d ms) -> Overall WinRate: %.1f%% (%d/%d) | AvgBattle: %.1fs | AvgFusions/Run: %.2f" % [
+	print("120-Run Four-Chef Sim (%d ms) -> Overall WinRate: %.1f%% (%d/%d) | AvgBattle: %.1fs | AvgFusions/Run: %.2f" % [
 		elapsed_ms, overall_wr, total_wins, total_runs, avg_dur, avg_fus
 	])
 
-	_assert_true(overall_wr >= 25.0 and overall_wr <= 80.0, "Overall 10-stage win rate in healthy challenge band (25..80%)")
+	_assert_true(overall_wr >= 50.0 and overall_wr <= 68.0, "Overall 120-run four-chef win rate in target band 50..68%% (got=%.1f%%)" % overall_wr)
 	_assert_true(avg_dur >= 7.0 and avg_dur <= 26.0, "Average battle duration in exciting tempo band (7..26s)")
 	_assert_true(avg_fus >= 0.8, "Players regularly forge legendary cross-recipe fusions (>=0.8/run)")
-	print("[5/5] 90-Run Multi-Chef Balance Sim done (%d passed, %d failed)" % [_passed, _failed])
+	print("[5/5] 120-Run Four-Chef Balance Sim done (%d passed, %d failed)" % [_passed, _failed])
 
 
 func _play_bot_run(
@@ -900,7 +904,9 @@ func _test_v110_fixes_mechanics_and_migration(catalog: ItemCatalog) -> void:
 				if not bg.cells.has(Vector2i(px_b, py_b)):
 					bg.cells[Vector2i(px_b, py_b)] = V2Types.CellKind.NORMAL
 		var ids_b: Array[String] = ["cream_puff", "mini_stove", "strawberry_mochi"]
-		if bs >= 6:
+		if bs >= 8:
+			ids_b = ["molten_butter_oven", "berry_cloud_sundae", "forest_honey_jelly", "royal_gold_palace", "kyoto_matcha_cup", "hurricane_skillet", "uji_berry_parfait"]
+		elif bs >= 6:
 			ids_b = ["molten_butter_oven", "berry_cloud_sundae", "forest_honey_jelly", "royal_gold_palace", "kyoto_matcha_cup"]
 		var uid_b: int = 1
 		for did_b: String in ids_b:
@@ -1265,4 +1271,159 @@ func _test_v120_phase1_visuals_spring_and_undo(catalog: ItemCatalog) -> void:
 	dt.free()
 
 	print("[10/10] v1.2.0 Phase 1 Embedded Fonts, Micro-Textures, Foil Shader, Spring & Board Undo done (%d passed, %d failed)" % [_passed, _failed])
+
+
+func _test_v200_phase2_innovations_and_migration(catalog: ItemCatalog) -> void:
+	# 1. 4th Chef Ajiao portrait & starter SPICE_GRILL cells
+	_assert_true(ResourceLoader.exists("res://assets/sprites/chefs/ajiao.png"), "Ajiao 256x256 portrait asset exists")
+	var aj_run := RunStateV2.new(catalog)
+	aj_run.start_new_run("ajiao", 20001)
+	_assert_eq(aj_run.chef_id, "ajiao", "Run started with 4th chef Ajiao")
+	_assert_eq(aj_run.grid.get_cell_kind(Vector2i(1, 2)), V2Types.CellKind.SPICE_GRILL, "Ajiao starts with SPICE_GRILL cell at (1,2)")
+	_assert_eq(aj_run.grid.get_cell_kind(Vector2i(2, 2)), V2Types.CellKind.SPICE_GRILL, "Ajiao starts with SPICE_GRILL cell at (2,2)")
+
+	# Ajiao ultimate detonates 2x spice damage WITHOUT clearing spice stacks + adds 3 spice
+	var sim_aj := BattleSim.new()
+	sim_aj.start_battle(aj_run.grid, catalog, catalog.get_customer_for_stage(10), catalog.get_chef("ajiao"), [], 0, 2002, false)
+	sim_aj.spice_stacks = 10
+	sim_aj.ult_charge = V2Types.ULTIMATE_MAX_CHARGE
+	var u_evs: Array[V2Types.BattleEvent] = sim_aj.try_trigger_ultimate()
+	_assert_true(not u_evs.is_empty(), "Ajiao ultimate triggers when ready")
+	_assert_eq(sim_aj.spice_stacks, 13, "Ajiao ultimate preserves 10 spice stacks and adds +3 -> 13")
+
+	# 2. Wok-Hei Heat Relay rotates with dish & enforces per-second anti-loop cap
+	var rg := BagGrid.new(catalog)
+	rg.reset_initial_board(V2Types.CellKind.NORMAL)
+	var src_d := V2Types.DishInstance.new()
+	src_d.uid = 501
+	src_d.dish_id = "mini_stove" # relay_offsets = [RT (1,0)] at rot 0 -> [DN (0,1)] at rot 1
+	var tgt_d := V2Types.DishInstance.new()
+	tgt_d.uid = 502
+	tgt_d.dish_id = "croissant_bridge"
+	_assert_true(rg.place_item(src_d, Vector2i(2, 1), 1), "Place mini_stove rotated 90 deg at (2,1)")
+	_assert_true(rg.place_item(tgt_d, Vector2i(2, 2), 0), "Place target dish directly below at (2,2)")
+	var r_tgts: Array[V2Types.DishInstance] = rg.get_relay_targets(src_d)
+	_assert_eq(r_tgts.size(), 1, "Rotated mini_stove relays downward to (2,2)")
+	_assert_eq(r_tgts[0].uid, 502, "Relay target matches uid 502")
+
+	var sim_r := BattleSim.new()
+	sim_r.start_battle(rg, catalog, catalog.get_customer_for_stage(4), catalog.get_chef("bobo"), [], 0, 3003, false)
+	var res_r: V2Types.BattleResult = sim_r.run_to_completion()
+	_assert_true(res_r.total_relays_triggered > 0, "Heat relay triggers during battle simulation")
+	_assert_true(res_r.duration >= 1.0, "Anti-infinite-loop relay keeps battle duration well-behaved")
+
+	# 3. Garnishes (max 2 distinct, aroma welds star, inherited across merge & fusion, save/load)
+	var g_dish := aj_run.create_dish_instance("cinnamon_stick", 1)
+	_assert_true(aj_run.grid.can_apply_garnish(g_dish, "garnish_chili"), "Can apply chili garnish")
+	_assert_true(aj_run.grid.apply_garnish_to_dish(g_dish, "garnish_chili", aj_run.rng), "Applied chili garnish")
+	_assert_true(not aj_run.grid.can_apply_garnish(g_dish, "garnish_chili"), "Duplicate garnish rejected")
+	_assert_true(aj_run.grid.apply_garnish_to_dish(g_dish, "garnish_aroma", aj_run.rng), "Applied aroma garnish (2nd slot)")
+	_assert_true(not aj_run.grid.can_apply_garnish(g_dish, "garnish_torch"), "3rd garnish rejected (cap 2)")
+	_assert_true(not g_dish.extra_star_offsets.is_empty(), "Aroma garnish welded a new star offset")
+
+	var g_clone := aj_run.create_dish_instance("cinnamon_stick", 1)
+	_assert_true(aj_run.grid.apply_garnish_to_dish(g_clone, "garnish_goldleaf", aj_run.rng), "Applied goldleaf to second copy")
+	aj_run.grid.move_to_storage(g_dish)
+	aj_run.grid.move_to_storage(g_clone)
+	_assert_true(aj_run.grid.merge_items(g_clone, g_dish), "Merged two garnished dishes")
+	_assert_eq(g_dish.garnishes.size(), 2, "Merged dish retains cap of 2 garnishes")
+
+	var run_dict_v2: Dictionary = aj_run.to_dict()
+	_assert_eq(int(run_dict_v2.get("version", 0)), 4, "RunStateV2 serializes at version 4")
+	var restored_v2 := RunStateV2.new(catalog)
+	_assert_true(restored_v2.from_dict(run_dict_v2), "RunStateV2 restores version 4 dict")
+	var rest_gdish: V2Types.DishInstance = restored_v2.grid.get_item_by_uid(g_dish.uid)
+	_assert_true(rest_gdish != null and rest_gdish.garnishes.size() == 2, "Garnishes survive save/load round-trip")
+
+	# 4. All 5 Course Synergies + Customer Bounty Order reward
+	var sg := BagGrid.new(catalog)
+	sg.reset_initial_board(V2Types.CellKind.NORMAL)
+	var b_ids: Array[String] = ["mini_stove", "butter_splitter", "caramel_pudding", "whirl_whisk"]
+	for bi: int in range(b_ids.size()):
+		var bd := V2Types.DishInstance.new()
+		bd.uid = 600 + bi
+		bd.dish_id = b_ids[bi]
+		sg.place_item(bd, Vector2i(1 + (bi % 2), 1 + int(bi / 2)), 0)
+	_assert_true(sg.get_active_synergy_ids().has("course_bakery"), "4 Bakery dishes activate course_bakery synergy")
+
+	sg.reset_initial_board(V2Types.CellKind.NORMAL)
+	var d_ids: Array[String] = ["strawberry_mochi", "cream_puff", "honey_jar", "macaron_tower"]
+	for di: int in range(d_ids.size()):
+		var dd := V2Types.DishInstance.new()
+		dd.uid = 610 + di
+		dd.dish_id = d_ids[di]
+		sg.place_item(dd, Vector2i(1 + (di % 2), 1 + int(di / 2)), 0)
+	_assert_true(sg.get_active_synergy_ids().has("course_dessert"), "4 Dessert dishes activate course_dessert synergy")
+
+	sg.reset_initial_board(V2Types.CellKind.NORMAL)
+	var s_ids: Array[String] = ["cinnamon_stick", "vanilla_pod", "chili_oil", "gold_frosting"]
+	for si: int in range(s_ids.size()):
+		var sd := V2Types.DishInstance.new()
+		sd.uid = 620 + si
+		sd.dish_id = s_ids[si]
+		sg.place_item(sd, Vector2i(1 + (si % 2), 1 + int(si / 2)), 0)
+	_assert_true(sg.get_active_synergy_ids().has("course_spice"), "4 Spice dishes activate course_spice synergy")
+
+	sg.reset_initial_board(V2Types.CellKind.NORMAL)
+	var f_ids: Array[String] = ["mini_stove", "strawberry_mochi", "cinnamon_stick", "lucky_taiyaki"]
+	for fi: int in range(f_ids.size()):
+		var fd := V2Types.DishInstance.new()
+		fd.uid = 630 + fi
+		fd.dish_id = f_ids[fi]
+		sg.place_item(fd, Vector2i(1 + (fi % 2), 1 + int(fi / 2)), 0)
+	_assert_true(sg.get_active_synergy_ids().has("course_feast"), "All 4 archetypes activate course_feast synergy")
+
+	# Chef's Select: <=5 dishes, >=14 cells (unlock full 6x5 board & place 5 L_3 dishes = 15 cells)
+	sg.reset_initial_board(V2Types.CellKind.NORMAL)
+	for sy: int in range(V2Types.GRID_ROWS):
+		for sx: int in range(V2Types.GRID_COLS):
+			sg.cells[Vector2i(sx, sy)] = V2Types.CellKind.NORMAL
+	var big_positions: Array[Vector2i] = [Vector2i(0, 0), Vector2i(2, 0), Vector2i(4, 0), Vector2i(0, 2), Vector2i(2, 2)]
+	for ci: int in range(big_positions.size()):
+		var cd := V2Types.DishInstance.new()
+		cd.uid = 640 + ci
+		cd.dish_id = "magic_skillet" # L_3 = 3 cells -> 5 x 3 = 15 cells
+		sg.place_item(cd, big_positions[ci], 0)
+	_assert_true(sg.get_active_synergy_ids().has("course_chef_select"), "<=5 dishes with >=14 cells activates course_chef_select synergy")
+
+	var b_run := RunStateV2.new(catalog)
+	b_run.start_new_run("bobo", 5505)
+	b_run.stage = 2
+	var b_oven: V2Types.DishInstance = b_run.create_dish_instance("molten_butter_oven", 2)
+	b_run.grid.try_place_auto(b_oven)
+	var b_order := V2Types.BountyOrder.new()
+	b_order.id = "bounty_test_fast"
+	b_order.kind = "fast_clear"
+	b_order.title = "闪电上菜"
+	b_order.desc = "30.0 秒内喂饱本关食客"
+	b_order.target_value = 30.0
+	b_order.reward_kind = "gold"
+	b_order.reward_gold = 3
+	b_run.active_bounty = b_order
+	var gold_before: int = b_run.gold
+	var b_commit: Dictionary = b_run.resolve_battle_instant(true)
+	_assert_true(bool(b_commit.get("won", false)), "Stage 2 bounty test battle won")
+	var b_res_d: Dictionary = b_commit.get("bounty_result", {}) as Dictionary
+	_assert_true(bool(b_res_d.get("completed", false)), "Bounty order marked completed on fast win")
+	_assert_true(b_run.gold >= gold_before + 3, "Bounty tip box granted +3 gold")
+
+	# 5. Legacy v2 MetaProfile seamlessly migrates to v3 with Ajiao initialized
+	var mp := MetaProfile.new("user://test_meta_v200_mig.json")
+	var v2_legacy: Dictionary = {
+		"version": 2,
+		"chef_stars": 6,
+		"total_stars_earned": 6,
+		"selected_chef_id": "lulu",
+		"chef_clears": {"bobo": 1, "lulu": 2, "afu": 0},
+		"chef_max_ascension": {"bobo": 0, "lulu": 1, "afu": -1},
+	}
+	_assert_true(mp.from_dict(v2_legacy), "Legacy v2 profile migrates cleanly to v3")
+	_assert_eq(mp.get_chef_clears("ajiao"), 0, "Migrated profile initializes ajiao clears to 0")
+	_assert_eq(mp.get_chef_max_ascension("ajiao"), -1, "Migrated profile initializes ajiao max_ascension to -1")
+	_assert_eq(mp.chef_stars, 6, "Migrated profile preserves existing chef_stars")
+	var abs_p: String = ProjectSettings.globalize_path("user://test_meta_v200_mig.json")
+	if FileAccess.file_exists("user://test_meta_v200_mig.json"):
+		DirAccess.remove_absolute(abs_p)
+
+	print("[11/11] v2.0.0 Alpha Phase 2 Ajiao, Relay, Garnish, Synergies, Bounty & Migration done (%d passed, %d failed)" % [_passed, _failed])
 

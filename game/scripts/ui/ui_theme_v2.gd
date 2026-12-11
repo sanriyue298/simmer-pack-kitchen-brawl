@@ -376,6 +376,8 @@ static func get_cell_fill(cell_kind: int) -> Color:
 			return Color(1.0, 0.898, 0.937, 1.0)
 		V2Types.CellKind.FORTUNE:
 			return Color(1.0, 0.949, 0.788, 1.0)
+		V2Types.CellKind.SPICE_GRILL:
+			return Color(1.0, 0.865, 0.835, 1.0)
 		V2Types.CellKind.NORMAL:
 			return Color(0.957, 0.878, 0.761, 1.0)
 		_:
@@ -390,6 +392,8 @@ static func get_cell_accent(cell_kind: int) -> Color:
 			return COL_DESSERT
 		V2Types.CellKind.FORTUNE:
 			return COL_FORTUNE
+		V2Types.CellKind.SPICE_GRILL:
+			return COL_SPICE
 		V2Types.CellKind.NORMAL:
 			return WOOD_MID
 		_:
@@ -402,13 +406,31 @@ static func get_chef_color(chef_id: String) -> Color:
 			return COL_DESSERT
 		"afu":
 			return COL_FORTUNE
+		"ajiao":
+			return COL_SPICE
 		_:
 			return COL_BAKERY
 
 
 static func get_chef_portrait_path(chef_id: String) -> String:
-	var cid: String = chef_id if (chef_id == "lulu" or chef_id == "afu") else "bobo"
+	var cid: String = chef_id if (chef_id == "lulu" or chef_id == "afu" or chef_id == "ajiao") else "bobo"
 	return "res://assets/sprites/chefs/%s.png" % cid
+
+
+static func get_accent_color(accent_key: String) -> Color:
+	match accent_key:
+		"bakery":
+			return COL_BAKERY
+		"dessert":
+			return COL_DESSERT
+		"spice":
+			return COL_SPICE
+		"fortune":
+			return COL_FORTUNE
+		"legend":
+			return RARITY_LEGEND_BORDER
+		_:
+			return WOOD_MID
 
 
 static func load_chef_portrait(chef_id: String) -> Texture2D:

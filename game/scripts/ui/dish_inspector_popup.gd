@@ -233,8 +233,19 @@ func _draw_dish_body(f_bold: Font, f_reg: Font) -> void:
 	if perm_b > 0.1:
 		extra_parts.append("已继承永久成长 +%.1f伤" % perm_b)
 	if int(_live_stats.get("extra_spice", 0)) > 0:
-		extra_parts.append("邻格附魔 +%d辛香" % int(_live_stats.get("extra_spice", 0)))
-	var extra_str: String = " · ".join(extra_parts) if not extra_parts.is_empty() else "提示：拖拽到疾风/糖霜/聚宝格或星标位可叠高额加成"
+		extra_parts.append("附魔/铁板 +%d辛香" % int(_live_stats.get("extra_spice", 0)))
+	if int(_live_stats.get("relay_boost_pct", 0)) > 0:
+		extra_parts.append("锅气传导 +%d%%冷却" % int(_live_stats.get("relay_boost_pct", 0)))
+	var raw_g_list: Variant = _live_stats.get("garnishes", [])
+	if raw_g_list is Array and not (raw_g_list as Array).is_empty() and _catalog != null:
+		var g_names: Array[String] = []
+		for gv: Variant in (raw_g_list as Array):
+			var gdef: V2Types.GarnishDef = _catalog.get_garnish(str(gv))
+			if gdef != null:
+				g_names.append(gdef.display_name)
+		if not g_names.is_empty():
+			extra_parts.append("已附魔：" + "+".join(g_names))
+	var extra_str: String = " · ".join(extra_parts) if not extra_parts.is_empty() else "提示：拖到疾风/糖霜/聚宝/铁板格或撒调味料可叠高额加成"
 	draw_string(f_reg, Vector2(x0 + 14.0, y + 82.0), extra_str, HORIZONTAL_ALIGNMENT_LEFT, cw - 28.0, 12, UiThemeV2.COCOA_MID)
 
 	# Dish Description
@@ -327,10 +338,10 @@ func _draw_guide_body(f_bold: Font, f_reg: Font) -> void:
 	draw_string(f_bold, Vector2(x0 + 14.0, y + 22.0), "一、功能格加成（买格子袋扩盘获得）", HORIZONTAL_ALIGNMENT_LEFT, cw - 28.0, 14, UiThemeV2.COCOA_DARK)
 
 	var entries: Array[Array] = [
-		[V2Types.CellKind.NORMAL, "暖木基础格", "标准摆放位，兼容全部料理"],
-		[V2Types.CellKind.HASTE, "疾风烤盘", "格上料理触发加速 +15%（可叠加）"],
+		[V2Types.CellKind.HASTE, "疾风烤盘", "格上料理冷却加速 +15%（可叠加）"],
 		[V2Types.CellKind.SWEET, "糖霜托盘", "开战每格提供 +6 护盾保护口碑"],
 		[V2Types.CellKind.FORTUNE, "聚宝木盒", "开战每格额外赚取 +1 战斗金币"],
+		[V2Types.CellKind.SPICE_GRILL, "猛火铁板", "格上料理触发额外叠 +1 层辛香"],
 	]
 	var half_w: float = (cw - 32.0) * 0.5
 	for i: int in range(entries.size()):
@@ -359,5 +370,5 @@ func _draw_guide_body(f_bold: Font, f_reg: Font) -> void:
 	var sec3 := Rect2(Vector2(x0, y), Vector2(cw, 116.0))
 	UiThemeV2.draw_rounded_box(self, sec3, Color(0.94, 0.975, 1.0, 0.96), UiThemeV2.COL_SHIELD, 14.0, 1.8)
 	draw_string(f_bold, Vector2(x0 + 14.0, y + 24.0), "三、顺手摆盘技巧（互换 · 升星 · 联动）", HORIZONTAL_ALIGNMENT_LEFT, cw - 28.0, 14, UiThemeV2.COL_SHIELD.darkened(0.22))
-	var tip_txt: String = "• 直接互换：将料理拖到另一件料理上，蓝框高亮松手即可直接互换位置（备菜区与棋盘也支持互换）！\n• 叠放升星：相同且同星的料理拖到一起直接升星（最高 3 星）。\n• 实时百科：点击战斗顶部 6 大状态或棋盘上方秘技标签，可随时查看公式。"
+	var tip_txt: String = "• 锅气传导：带金色箭头的引擎菜触发时，向箭头格传递热浪推进 +18%~28% 冷却！\n• 调味瓶附魔：把调味瓶直接拖到盘面料理上撒粉（不占格，每道最多 2 枚，融合可继承）。\n• 套餐羁绊 & 悬赏：凑齐 5 大套餐激活全局光环，完成 2~9 关食客悬赏赢免费调味瓶！"
 	UiThemeV2.draw_cjk_multiline(self, f_reg, Vector2(x0 + 14.0, y + 48.0), tip_txt, HORIZONTAL_ALIGNMENT_LEFT, cw - 28.0, 12, 4, UiThemeV2.COCOA_DARK)

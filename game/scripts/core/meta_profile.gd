@@ -2,8 +2,8 @@ class_name MetaProfile
 extends RefCounted
 
 const DEFAULT_SAVE_PATH: String = "user://meta_profile_v2.json"
-const PROFILE_VERSION: int = 2
-const CURRENT_APP_VERSION: String = "1.1.0"
+const PROFILE_VERSION: int = 3
+const CURRENT_APP_VERSION: String = "2.0.0"
 const MAX_TALENT_LEVEL: int = 5
 
 const TALENT_COSTS: Array[int] = [1, 2, 3, 5, 8]
@@ -44,11 +44,13 @@ var chef_clears: Dictionary = {
 	"bobo": 0,
 	"lulu": 0,
 	"afu": 0,
+	"ajiao": 0,
 }
 var chef_max_ascension: Dictionary = {
 	"bobo": -1,
 	"lulu": -1,
 	"afu": -1,
+	"ajiao": -1,
 }
 
 var active_run: Dictionary = {}
@@ -63,7 +65,7 @@ func _ensure_defaults() -> void:
 	for tid: String in TALENT_ORDER:
 		var lv: int = clampi(int(talent_levels.get(tid, 0)), 0, MAX_TALENT_LEVEL)
 		talent_levels[tid] = lv
-	for cid: String in ["bobo", "lulu", "afu"]:
+	for cid: String in ["bobo", "lulu", "afu", "ajiao"]:
 		chef_clears[cid] = maxi(0, int(chef_clears.get(cid, 0)))
 		if not chef_max_ascension.has(cid):
 			chef_max_ascension[cid] = 0 if int(chef_clears[cid]) > 0 else -1
@@ -510,6 +512,19 @@ func _migrate_profile_dict(d: Dictionary) -> Dictionary:
 		if not out.has("last_seen_version"):
 			out["last_seen_version"] = "1.0.0"
 		out["version"] = 2
+	if ver < 3:
+		# Seamless upgrade from v1.1.0/v1.2.0 save to v2.0.0: register 4th chef Ajiao cleanly
+		var raw_c: Variant = out.get("chef_clears", {})
+		var c_dict: Dictionary = (raw_c as Dictionary).duplicate(true) if raw_c is Dictionary else {}
+		if not c_dict.has("ajiao"):
+			c_dict["ajiao"] = 0
+		out["chef_clears"] = c_dict
+		var raw_m: Variant = out.get("chef_max_ascension", {})
+		var m_dict: Dictionary = (raw_m as Dictionary).duplicate(true) if raw_m is Dictionary else {}
+		if not m_dict.has("ajiao"):
+			m_dict["ajiao"] = -1
+		out["chef_max_ascension"] = m_dict
+		out["version"] = 3
 	return out
 
 
@@ -681,11 +696,13 @@ func reset_all_progress(persist: bool = true) -> void:
 		"bobo": 0,
 		"lulu": 0,
 		"afu": 0,
+		"ajiao": 0,
 	}
 	chef_max_ascension = {
 		"bobo": -1,
 		"lulu": -1,
 		"afu": -1,
+		"ajiao": -1,
 	}
 	active_run = {}
 	if persist:

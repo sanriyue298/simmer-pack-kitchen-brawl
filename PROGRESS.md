@@ -1,6 +1,6 @@
 # 咕嘟便当 2.0：厨王背包乱斗（Simmer Pack: Kitchen Brawl）— 研发进度与分阶段计划
 
-**最后更新**：2026-12-11 · **线上基准**：TapTap `v1.0.0 (100)` → `v1.1.0 (110)` → 当前研发 **`v1.2.0`（Phase 1 视觉与手感换骨完成）** · **工作区根目录**：`D:\2 GAME` · **规范总纲**：`GEMINI.md` · **核心策划**：`docs/GDD_V2.md`
+**最后更新**：2026-12-11 · **线上基准**：TapTap `v1.0.0 (100)` → `v1.1.0 (110)` → `v1.2.0`（Phase 1）→ 当前研发 **`v2.0.0 Alpha`（Phase 2 三大创新玩法 + 第 4 主厨完成）** · **工作区根目录**：`D:\2 GAME` · **规范总纲**：`GEMINI.md` · **核心策划**：`docs/GDD_V2.md`
 
 ---
 
@@ -162,6 +162,31 @@
   - `check_scripts_compile.gd`：**23 / 23 脚本 0 编译错**；
   - `test_runner_v2.gd`：**226 / 226 项全绿（0 失败，0 脚本运行错）**；原有 90 局三主厨基准（`66.7%`，均时长 `10.0s`，局均融合 `5.10` 道）与米其林梯度（`0★ 66.7% → 1★ 63.3% → 3★ 43.3% → 5★ 23.3%`）100% 保持原值；新增 `[10/10]` 31 项断言覆盖内嵌字体、4 张微纹理、箔金 Shader、弹簧 180 帧无 NaN 收敛及摆盘撤销/防 SL 边界。
 
+### ✅ v2.0.0 Alpha（2.0 大更新 Phase 2）：三大创新机制 + 第 4 位辛香主厨与 120 局四主厨平衡校准
+- **第 4 位主厨「阿椒（爆炒川湘小当家）」与「猛火铁板格」**（[v2_types.gd](file:///D:/2%20GAME/game/scripts/core/v2_types.gd)、[item_catalog.gd](file:///D:/2%20GAME/game/scripts/core/item_catalog.gd)、[bag_grid.gd](file:///D:/2%20GAME/game/scripts/core/bag_grid.gd)、[battle_sim.gd](file:///D:/2%20GAME/game/scripts/core/battle_sim.gd)、[meta_profile.gd](file:///D:/2%20GAME/game/scripts/core/meta_profile.gd)、[craft_ajiao_v200.py](file:///D:/2%20GAME/tools/craft_ajiao_v200.py)）：
+  - 新增 `CellKind.SPICE_GRILL`（猛火铁板格：放在其上的料理每次触发额外给食客叠 +1 层辛香）与新格子袋 `pouch_spice`（铁板烤盘）；
+  - 注册主厨 `ajiao`（自带 2 格猛火铁板格 + `cinnamon_stick`/`vanilla_pod`；被动：食客每层辛香使全队暴击倍率 `+0.02×`，上限 `+0.60×`；必杀「红油爆锅」：引爆当前辛香层数造成 2× 辛香爆发美味且不清空层数，附赠 +3 层辛香）；
+  - 复用 `1024→256` 绘本水彩管线生成透明 RGBA 立绘 [ajiao.png](file:///D:/2%20GAME/game/assets/sprites/chefs/ajiao.png)（四角 Alpha 全 `0` 无白晕），并在 [ui_theme_v2.gd](file:///D:/2%20GAME/game/scripts/ui/ui_theme_v2.gd)、[chef_select_view_v2.gd](file:///D:/2%20GAME/game/scripts/ui/chef_select_view_v2.gd)、[lobby_view_v2.gd](file:///D:/2%20GAME/game/scripts/ui/lobby_view_v2.gd)、[battle_recap_modal.gd](file:///D:/2%20GAME/game/scripts/ui/battle_recap_modal.gd) 与 [main.gd](file:///D:/2%20GAME/game/scripts/ui/main.gd) 全面接入 4 主厨切换；`meta_profile.gd` 升级至 `PROFILE_VERSION = 3` 无损自动迁移老存档。
+- **创新机制 1：「锅气传导（热链流水线）」**（[v2_types.gd](file:///D:/2%20GAME/game/scripts/core/v2_types.gd)、[item_catalog.gd](file:///D:/2%20GAME/game/scripts/core/item_catalog.gd)、[bag_grid.gd](file:///D:/2%20GAME/game/scripts/core/bag_grid.gd)、[battle_sim.gd](file:///D:/2%20GAME/game/scripts/core/battle_sim.gd)、[bag_board_v2.gd](file:///D:/2%20GAME/game/scripts/ui/bag_board_v2.gd)、[dish_tile_v2.gd](file:///D:/2%20GAME/game/scripts/ui/dish_tile_v2.gd)）：
+  - 新增随料理旋转同步变换的 `relay_offsets` / `relay_cd_boost`（6 道引擎基础菜 + 4 道传说融合菜配置 `+18%~+28%` 冷却推进），并在 60Hz 仿真中内置单秒每格 `MAX_RELAY_PER_SEC = 3` 防无限死循环保护；
+  - 备战期选中/拖拽绘制暖金传导方向箭头，战斗期触发传导在棋盘格子间绘制流动暖金热浪光束。
+- **创新机制 2：「不占格调味料 & 招牌菜附魔贴纸（Garnish）」**（[v2_types.gd](file:///D:/2%20GAME/game/scripts/core/v2_types.gd)、[item_catalog.gd](file:///D:/2%20GAME/game/scripts/core/item_catalog.gd)、[bag_grid.gd](file:///D:/2%20GAME/game/scripts/core/bag_grid.gd)、[run_state_v2.gd](file:///D:/2%20GAME/game/scripts/core/run_state_v2.gd)、[shop_bar_v2.gd](file:///D:/2%20GAME/game/scripts/ui/shop_bar_v2.gd)、[dish_tile_v2.gd](file:///D:/2%20GAME/game/scripts/ui/dish_tile_v2.gd)、[dish_inspector_popup.gd](file:///D:/2%20GAME/game/scripts/ui/dish_inspector_popup.gd)、[main.gd](file:///D:/2%20GAME/game/scripts/ui/main.gd)）：
+  - 设计 **7 种不占格调味瓶**（焦糖喷枪 / 金箔镊子 / 特辣干碟 / 蜜糖滴管 / 双倍份贴纸 / 扩香石 / 黑胡椒磨瓶），单道料理最多附魔 2 枚不重样风味，支持同星合成与传说融合无损继承、扩香石焊接外缘星标及 `version = 4` 完整断点序列化；
+  - 商店新增第 6 专属调味瓶位（`SHOP_GARNISH_SLOT`），备菜区顶栏新增可点击/拖拽撒粉的「调味架」，支持商店直拖附魔、棋盘可附魔目标高亮、牌面风味小徽标与详情弹窗实时展示，并接入奇遇「时光调味罐」与悬赏奖励。
+- **创新机制 3：「5 大套餐菜单羁绊（Course Synergy）」+「食客悬赏订单」**（[bag_grid.gd](file:///D:/2%20GAME/game/scripts/core/bag_grid.gd)、[battle_sim.gd](file:///D:/2%20GAME/game/scripts/core/battle_sim.gd)、[run_state_v2.gd](file:///D:/2%20GAME/game/scripts/core/run_state_v2.gd)、[bag_board_v2.gd](file:///D:/2%20GAME/game/scripts/ui/bag_board_v2.gd)、[kitchen_arena_view.gd](file:///D:/2%20GAME/game/scripts/ui/kitchen_arena_view.gd)、[battle_recap_modal.gd](file:///D:/2%20GAME/game/scripts/ui/battle_recap_modal.gd)）：
+  - 实装 **焦香烘焙坊 / 甜蜜下午茶 / 滚烫川湘宴 / 满汉全席 / 主厨精选** 5 大全局套餐羁绊，备战顶栏实时徽章展示、战斗期生效（含满汉全席传说彩弹演出）；
+  - 第 2–9 关备战期自动生成 1 条可选食客悬赏订单（闪电上菜 / 行云流水 / 五星口碑 / 星厨暴击），显示于舞台底栏悬赏条，达成即在结算页发放「小费礼盒」（免费调味瓶或 +3 金币）。
+- **Phase 2 自动化验收与 120 局四主厨平衡校准结果**（[test_runner_v2.gd](file:///D:/2%20GAME/game/tests/test_runner_v2.gd)）：
+  - `Godot --headless --import`：退出码 `0`；`check_scripts_compile.gd`：**23 / 23 脚本 0 编译错**；
+  - `test_runner_v2.gd`：**268 / 268 项全绿（0 失败）**，新增 `[11/11]` 覆盖阿椒与铁板格、锅气传导旋转与防死循环、调味料附魔继承与读档、5 大套餐羁绊触发、第 2–9 关悬赏奖励及 v2→v3 存档无缝迁移；
+  - **120 局四主厨平衡模拟（`0★` 零天赋，每主厨 30 局）**：
+    - 波波 (`bobo`)：**53.3%**（16/30）· 均关 `9.1` · 均融合 `4.37`
+    - 露露 (`lulu`)：**70.0%**（21/30）· 均关 `9.7` · 均融合 `4.93`
+    - 阿福 (`afu`)：**63.3%**（19/30）· 均关 `9.9` · 均融合 `5.60`
+    - 阿椒 (`ajiao`)：**56.7%**（17/30）· 均关 `9.5` · 均融合 `5.10`
+    - **综合通关率**：**60.8%（73/120）** · 平均单场战斗时长：**9.8 秒** · 局均融合传说料理：**5.00 道**；
+    - 米其林 0 天赋单调梯度（各 30 局）：**`0★ 70.0% → 1★ 70.0% → 3★ 50.0% → 5★ 46.7%`**；满级天赋（`Lv.5×4`）15 局对照通关率 **`66.7%`**。
+
 ### 常用命令行验证与打包（PowerShell）
 ```powershell
 & "D:\first game\tools\godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path "D:\2 GAME\game" --import
@@ -172,4 +197,4 @@
 
 ---
 
-## 二、【项目状态】2.0 大更新 Phase 1（v1.2.0 视觉质感、字体、手感与战斗演出）已全部完成并全绿归档，可直接开启 Phase 2（三大创新玩法 + 第 4 位辛香主厨）🚀
+## 二、【项目状态】2.0 大更新 Phase 2（v2.0.0 Alpha 三大创新玩法 + 第 4 主厨「阿椒」+ 120 局四主厨平衡校准）已全部完成并 268/268 全绿归档 🚀

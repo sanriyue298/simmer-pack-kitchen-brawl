@@ -12,7 +12,10 @@ enum Phase {
 }
 
 const SHOP_DISH_SLOTS: int = 4
-const SHOP_TOTAL_SLOTS: int = 5 # 4 dishes + 1 pouch slot
+const SHOP_POUCH_SLOT: int = 4
+const SHOP_GARNISH_SLOT: int = 5
+const SHOP_TOTAL_SLOTS: int = 6 # 4 dishes + 1 pouch slot + 1 garnish bottle slot
+const MAX_GARNISH_PANTRY: int = 6
 const INITIAL_GOLD: int = 12
 const BASE_REROLL_COST: int = 2
 const INSTANT_FUSE_COST: int = 2
@@ -42,6 +45,10 @@ var pending_event_id: String = ""
 var next_battle_modifiers: Dictionary = {}
 var events_seen: Array[String] = []
 var shop_offers: Array[Dictionary] = []
+var garnish_pantry: Array[String] = [] # Unapplied garnish bottle IDs
+var active_bounty: V2Types.BountyOrder = null
+var last_bounty_summary: Dictionary = {}
+var bounties_completed: int = 0
 
 var battles_won: int = 0
 var battles_lost: int = 0
@@ -140,6 +147,10 @@ func start_new_run(
 	next_battle_modifiers.clear()
 	events_seen.clear()
 	shop_offers.clear()
+	garnish_pantry.clear()
+	active_bounty = null
+	last_bounty_summary.clear()
+	bounties_completed = 0
 
 	battles_won = 0
 	battles_lost = 0
@@ -293,6 +304,40 @@ func roll_shop(charge_gold: bool = true) -> bool:
 				"locked": false,
 				"sold": false,
 			}
+
+	# Slot 5: Dedicated Garnish Bottle slot (50% chance Stage 1, 85% Stage 2+)
+	var g_slot: Dictionary = shop_offers[SHOP_GARNISH_SLOT]
+	var keep_locked_garnish: bool = (bool(g_slot.get("locked", false)) and not bool(g_slot.get("sold", false)) and str(g_slot.get("kind", "")) == "garnish")
+	if not keep_locked_garnish:
+		var g_ids: Array[String] = catalog.get_all_garnish_ids()
+		var spawn_chance: float = 0.50 if stage <= 1 else 0.85
+		if not g_ids.is_empty() and rng.randf() < spawn_chance:
+			var g_pick_id: String = g_ids[rng.randi_range(0, g_ids.size() - 1)]
+			var gdef: V2Types.GarnishDef = catalog.get_garnish(g_pick_id)
+			var g_base: int = gdef.cost if gdef != null else 4
+			if relics.has("golden_membership"):
+				g_base = maxi(1, g_base - 1)
+			var g_sale: bool = rng.randf() < sale_chance
+			var g_final: int = maxi(1, int(floorf(float(g_base) * 0.5))) if g_sale else g_base
+			shop_offers[SHOP_GARNISH_SLOT] = {
+				"kind": "garnish",
+				"item_id": g_pick_id,
+				"base_cost": g_base,
+				"cost": g_final,
+				"on_sale": g_sale,
+				"locked": false,
+				"sold": false,
+			}
+		else:
+			shop_offers[SHOP_GARNISH_SLOT] = {
+				"kind": "garnish",
+				"item_id": g_ids[0] if not g_ids.is_empty() else "garnish_torch",
+				"base_cost": 4,
+				"cost": 4,
+				"on_sale": false,
+				"locked": false,
+				"sold": true,
+			}
 	return true
 
 
@@ -336,6 +381,17 @@ func buy_offer(offer_index: int) -> Dictionary:
 		phase = Phase.PLACE_POUCH
 		clear_board_undo_history()
 		return {"kind": "pouch", "pouch_id": item_id}
+
+	if kind == "garnish":
+		if catalog.get_garnish(item_id) == null or garnish_pantry.size() >= MAX_GARNISH_PANTRY:
+			return {}
+		gold -= cost
+		offer["sold"] = true
+		offer["locked"] = false
+		shop_offers[offer_index] = offer
+		garnish_pantry.append(item_id)
+		clear_board_undo_history()
+		return {"kind": "garnish", "garnish_id": item_id}
 
 	# Dish purchase (supports both 1★ and low-chance 2★ upgraded shop offers!)
 	var offer_star: int = clampi(int(offer.get("star", 1)), 1, V2Types.MAX_STAR)
@@ -404,6 +460,62 @@ func buy_offer_to_board(offer_index: int, cell: Vector2i, rotation: int) -> Dict
 	clear_board_undo_history()
 	grid.place_item(inst, cell, rot)
 	return {"kind": "dish", "instance": inst, "auto_merged": false, "placed_on_board": true}
+
+
+func buy_garnish_offer_to_dish(offer_index: int, dish_uid: int) -> Dictionary:
+	if phase != Phase.PREP:
+		return {}
+	if offer_index < 0 or offer_index >= shop_offers.size():
+		return {}
+	var offer: Dictionary = shop_offers[offer_index]
+	if bool(offer.get("sold", false)) or str(offer.get("kind", "")) != "garnish":
+		return {}
+	var cost: int = int(offer.get("cost", 999))
+	if gold < cost:
+		return {}
+	var gid: String = str(offer.get("item_id", ""))
+	var inst: V2Types.DishInstance = grid.get_item_by_uid(dish_uid)
+	if inst == null or not grid.can_apply_garnish(inst, gid):
+		return {}
+	gold -= cost
+	offer["sold"] = true
+	offer["locked"] = false
+	shop_offers[offer_index] = offer
+	clear_board_undo_history()
+	grid.apply_garnish_to_dish(inst, gid, rng)
+	return {"kind": "garnish", "garnish_id": gid, "dish_uid": dish_uid, "applied": true}
+
+
+func apply_pantry_garnish(pantry_index: int, dish_uid: int) -> bool:
+	if phase != Phase.PREP:
+		return false
+	if pantry_index < 0 or pantry_index >= garnish_pantry.size():
+		return false
+	var gid: String = garnish_pantry[pantry_index]
+	var inst: V2Types.DishInstance = grid.get_item_by_uid(dish_uid)
+	if inst == null or not grid.can_apply_garnish(inst, gid):
+		return false
+	if not grid.apply_garnish_to_dish(inst, gid, rng):
+		return false
+	garnish_pantry.remove_at(pantry_index)
+	clear_board_undo_history()
+	return true
+
+
+func grant_garnish_to_pantry(garnish_id: String = "") -> String:
+	var gid: String = garnish_id
+	if gid.is_empty():
+		var all_g: Array[String] = catalog.get_all_garnish_ids()
+		if all_g.is_empty():
+			return ""
+		gid = all_g[rng.randi_range(0, all_g.size() - 1)]
+	if catalog.get_garnish(gid) == null:
+		return ""
+	if garnish_pantry.size() < MAX_GARNISH_PANTRY:
+		garnish_pantry.append(gid)
+		return gid
+	gold += 3
+	return ""
 
 
 func place_pending_pouch(pos: Vector2i, rotation: int) -> bool:
@@ -531,6 +643,7 @@ func commit_battle_result(result: V2Types.BattleResult) -> Dictionary:
 	var reward_gold: int = 0
 	var heart_lost: bool = false
 	var asc_def: Dictionary = ItemCatalog.get_ascension_def(ascension_level)
+	last_bounty_summary = _evaluate_bounty(result)
 
 	if result.won:
 		battles_won += 1
@@ -540,9 +653,11 @@ func commit_battle_result(result: V2Types.BattleResult) -> Dictionary:
 		gold += reward_gold
 
 		if cleared_stage == V2Types.MAX_STORY_STAGE and not endless_mode:
+			active_bounty = null
 			phase = Phase.VICTORY
 		else:
 			stage = cleared_stage + 1
+			active_bounty = _roll_bounty_for_stage(stage)
 			free_reroll_available = (chef_id == "afu")
 			var is_relic_stage: bool = (
 				cleared_stage == 3
@@ -593,6 +708,7 @@ func commit_battle_result(result: V2Types.BattleResult) -> Dictionary:
 		"heart_lost": heart_lost,
 		"hearts_left": hearts,
 		"newly_fused": newly_fused,
+		"bounty_result": last_bounty_summary.duplicate(true),
 	}
 
 
@@ -739,7 +855,12 @@ func resolve_event_choice(option_index: int) -> Dictionary:
 		"crit_spice":
 			next_battle_modifiers["bonus_luck"] = int(next_battle_modifiers.get("bonus_luck", 0)) + 5
 			next_battle_modifiers["bonus_enemy_spice"] = int(next_battle_modifiers.get("bonus_enemy_spice", 0)) + 6
-			summary = "下一场战斗开局自带 +5 层幸运，且食客先挂 6 层辛香！"
+			var granted_g: String = grant_garnish_to_pantry("")
+			var g_obj: V2Types.GarnishDef = catalog.get_garnish(granted_g) if not granted_g.is_empty() else null
+			if g_obj != null:
+				summary = "获赠调味瓶【%s】！且下关自带 +5 幸运、食客挂 6 层辛香！" % g_obj.display_name
+			else:
+				summary = "下一场战斗开局自带 +5 层幸运，且食客先挂 6 层辛香！（调味架满改赠+3金）"
 		"sell_jars":
 			gold += 6
 			summary = "售出调味罐获得 +6 金币"
@@ -821,7 +942,7 @@ func enter_endless_mode() -> bool:
 
 func to_dict() -> Dictionary:
 	return {
-		"version": 3,
+		"version": 4,
 		"run_seed": run_seed,
 		"rng_state": str(rng.state),
 		"chef_id": chef_id,
@@ -842,6 +963,9 @@ func to_dict() -> Dictionary:
 		"next_battle_modifiers": next_battle_modifiers.duplicate(true),
 		"events_seen": events_seen.duplicate(),
 		"shop_offers": shop_offers.duplicate(true),
+		"garnish_pantry": garnish_pantry.duplicate(),
+		"active_bounty": active_bounty.to_dict() if active_bounty != null else {},
+		"bounties_completed": bounties_completed,
 		"battles_won": battles_won,
 		"battles_lost": battles_lost,
 		"highest_cleared_stage": highest_cleared_stage,
@@ -905,6 +1029,24 @@ func from_dict(d: Dictionary) -> bool:
 	shop_offers.clear()
 	for o: Variant in (d.get("shop_offers", []) as Array):
 		shop_offers.append((o as Dictionary).duplicate(true))
+	while shop_offers.size() < SHOP_TOTAL_SLOTS:
+		shop_offers.append({"kind": "garnish", "item_id": "garnish_torch", "base_cost": 4, "cost": 4, "on_sale": false, "locked": false, "sold": true})
+
+	garnish_pantry.clear()
+	var raw_gp: Variant = d.get("garnish_pantry", [])
+	if raw_gp is Array:
+		for gpv: Variant in (raw_gp as Array):
+			var gpid: String = str(gpv)
+			if not gpid.is_empty() and garnish_pantry.size() < MAX_GARNISH_PANTRY:
+				garnish_pantry.append(gpid)
+
+	var raw_bounty: Variant = d.get("active_bounty", {})
+	if raw_bounty is Dictionary and not (raw_bounty as Dictionary).is_empty():
+		active_bounty = V2Types.BountyOrder.from_dict(raw_bounty as Dictionary)
+	else:
+		active_bounty = null
+	last_bounty_summary.clear()
+	bounties_completed = maxi(0, int(d.get("bounties_completed", 0)))
 
 	battles_won = int(d.get("battles_won", 0))
 	battles_lost = int(d.get("battles_lost", 0))
@@ -1048,3 +1190,94 @@ func _find_mergeable_copy(dish_id: String, star: int) -> V2Types.DishInstance:
 		if inst.dish_id == dish_id and inst.star == star:
 			return inst
 	return null
+
+
+# --- Customer Bounty Orders (Optional Stage 2-9 Tip Box Challenges) ---
+
+func _roll_bounty_for_stage(p_stage: int) -> V2Types.BountyOrder:
+	if p_stage < 2 or p_stage > 9:
+		return null
+	var kinds: Array[String] = ["fast_clear", "combo_reach", "high_hp", "crit_reach"]
+	var pick_kind: String = kinds[rng.randi_range(0, kinds.size() - 1)]
+	var b := V2Types.BountyOrder.new()
+	b.id = "bounty_s%d_%s" % [p_stage, pick_kind]
+	b.kind = pick_kind
+	match pick_kind:
+		"fast_clear":
+			var sec_lim: float = 11.5 if p_stage <= 5 else 13.0
+			b.title = "闪电上菜"
+			b.desc = "%.1f 秒内喂饱本关食客" % sec_lim
+			b.target_value = sec_lim
+		"combo_reach":
+			var c_lim: int = 18 if p_stage <= 5 else 24
+			b.title = "行云流水"
+			b.desc = "单场累计达成 ≥%d 连击" % c_lim
+			b.target_value = float(c_lim)
+		"high_hp":
+			b.title = "五星口碑"
+			b.desc = "保留 ≥70% 口碑值获胜"
+			b.target_value = 0.70
+		_:
+			var cr_lim: int = 5 if p_stage <= 5 else 8
+			b.title = "星厨暴击"
+			b.desc = "单场触发 ≥%d 次美味暴击" % cr_lim
+			b.target_value = float(cr_lim)
+
+	var all_g: Array[String] = catalog.get_all_garnish_ids()
+	if not all_g.is_empty() and rng.randf() < 0.60:
+		b.reward_kind = "garnish"
+		b.reward_garnish_id = all_g[rng.randi_range(0, all_g.size() - 1)]
+		b.reward_gold = 0
+	else:
+		b.reward_kind = "gold"
+		b.reward_garnish_id = ""
+		b.reward_gold = 3
+	b.completed = false
+	return b
+
+
+func _evaluate_bounty(result: V2Types.BattleResult) -> Dictionary:
+	if active_bounty == null or result == null:
+		return {}
+	var b: V2Types.BountyOrder = active_bounty
+	var met: bool = false
+	if result.won and not b.completed:
+		match b.kind:
+			"fast_clear":
+				met = result.duration <= b.target_value + 0.001
+			"combo_reach":
+				met = float(result.max_combo) >= b.target_value
+			"high_hp":
+				var hp_ratio: float = result.chef_hp_left / maxf(1.0, result.chef_max_hp)
+				met = hp_ratio >= b.target_value - 0.001
+			"crit_reach":
+				met = float(result.total_crits) >= b.target_value
+
+	var reward_text: String = ""
+	var granted_garnish: String = ""
+	var granted_gold: int = 0
+	if met:
+		b.completed = true
+		bounties_completed += 1
+		if b.reward_kind == "garnish" and not b.reward_garnish_id.is_empty():
+			var got_g: String = grant_garnish_to_pantry(b.reward_garnish_id)
+			if not got_g.is_empty():
+				granted_garnish = got_g
+				var gdef: V2Types.GarnishDef = catalog.get_garnish(got_g)
+				reward_text = "小费礼盒：调味瓶【%s】" % (gdef.display_name if gdef != null else got_g)
+			else:
+				granted_gold = 3
+				reward_text = "小费礼盒：+3 金币（调味架满折现）"
+		else:
+			granted_gold = maxi(1, b.reward_gold)
+			gold += granted_gold
+			reward_text = "小费礼盒：+%d 金币" % granted_gold
+	return {
+		"had_bounty": true,
+		"title": b.title,
+		"desc": b.desc,
+		"completed": met,
+		"reward_text": reward_text,
+		"granted_garnish_id": granted_garnish,
+		"granted_gold": granted_gold,
+	}

@@ -47,6 +47,9 @@ var combo_count: int = 0
 var max_combo: int = 0
 var total_crits: int = 0
 var gold_earned: int = 0
+var max_spice_reached: int = 0
+var total_relays_triggered: int = 0
+var active_synergies: Array[String] = []
 
 # Chef active ultimate (1 use per battle, manual click OR persistent auto-cast toggle)
 var ult_charge: float = 0.0
@@ -61,10 +64,12 @@ var frozen_uids: Dictionary = {} # uid -> remaining_sec
 var _boss_atk_count: int = 0
 var _boss_shield_hit_counter: int = 0
 
-# Chef passive accumulators
+# Chef passive & synergy accumulators
 var _bobo_heat_accum: int = 0
 var _lulu_shield_absorbed: float = 0.0
 var _spice_timer: float = 0.0
+var _bakery_synergy_timer: float = 0.0
+var _feast_cycle: int = 0
 
 # Per-item runtime state
 var _entries: Array[Dictionary] = []
@@ -136,6 +141,9 @@ func start_battle(
 	max_combo = 0
 	total_crits = 0
 	gold_earned = 0
+	max_spice_reached = spice_stacks
+	total_relays_triggered = 0
+	active_synergies.clear()
 
 	ult_charge = 0.0
 	ult_used = false
@@ -150,6 +158,8 @@ func start_battle(
 	_bobo_heat_accum = 0
 	_lulu_shield_absorbed = 0.0
 	_spice_timer = 0.0
+	_bakery_synergy_timer = 0.0
+	_feast_cycle = 0
 
 	_entries.clear()
 	_entry_by_uid.clear()
@@ -165,6 +175,10 @@ func start_battle(
 func _prepare_board_entries() -> void:
 	if grid == null or catalog == null:
 		return
+	active_synergies = grid.get_active_synergy_ids()
+	if active_synergies.has("course_dessert"):
+		var syn_sh: float = 12.0 * (1.25 if relics.has("sweet_fortress") else 1.0)
+		chef_shield += syn_sh
 	var board_items: Array[V2Types.DishInstance] = grid.get_all_board_items()
 
 	# First pass: accumulate incoming star-slot buffs for every item
@@ -200,6 +214,7 @@ func _prepare_board_entries() -> void:
 		var haste_cells: int = grid.count_item_cell_kind(inst, V2Types.CellKind.HASTE)
 		var sweet_cells: int = grid.count_item_cell_kind(inst, V2Types.CellKind.SWEET)
 		var fort_cells: int = grid.count_item_cell_kind(inst, V2Types.CellKind.FORTUNE)
+		var spice_cells: int = grid.count_item_cell_kind(inst, V2Types.CellKind.SPICE_GRILL)
 		fortune_cells_occupied += fort_cells
 
 		if sweet_cells > 0:
@@ -208,16 +223,46 @@ func _prepare_board_entries() -> void:
 				sh_gain *= 1.25
 			chef_shield += sh_gain
 
+		var garnish_haste: float = 0.0
+		var garnish_dmg: float = 0.0
+		var garnish_spice: int = 0
+		for gid: String in inst.garnishes:
+			match gid:
+				"garnish_pepper":
+					garnish_haste += 0.14
+					garnish_dmg += 4.0 * inst.star_scale()
+				"garnish_chili":
+					garnish_spice += 2
+				"garnish_aroma":
+					var has_innate_star: bool = (
+						def.star_haste_to_neighbors > 0.0
+						or def.star_dmg_to_neighbors > 0.0
+						or def.star_spice_to_neighbors > 0
+						or def.star_self_dmg_per_filled > 0.0
+						or def.star_self_haste_per_filled > 0.0
+						or def.star_neighbor_perm_growth > 0.0
+					)
+					if not has_innate_star and filled_stars > 0:
+						garnish_haste += float(filled_stars) * 0.10
+						garnish_dmg += float(filled_stars) * 3.0 * inst.star_scale()
+
 		var base_haste: float = 0.0
 		base_haste += minf(0.30, float(haste_cells) * 0.15)
 		base_haste += float(incoming_haste.get(inst.uid, 0.0))
 		base_haste += float(filled_stars) * def.star_self_haste_per_filled
+		base_haste += garnish_haste
 		if relics.has("turbo_oven"):
 			base_haste += 0.14
 
 		var flat_dmg: float = inst.perm_dmg_bonus
 		flat_dmg += float(incoming_dmg.get(inst.uid, 0.0))
 		flat_dmg += float(filled_stars) * def.star_self_dmg_per_filled * inst.star_scale()
+		flat_dmg += garnish_dmg
+
+		var relay_uids: Array[int] = []
+		if def.relay_cd_boost > 0.0 and not def.relay_offsets.is_empty():
+			for rtgt: V2Types.DishInstance in grid.get_relay_targets(inst):
+				relay_uids.append(rtgt.uid)
 
 		var stat := V2Types.ItemBattleStat.new()
 		stat.uid = inst.uid
@@ -236,8 +281,12 @@ func _prepare_board_entries() -> void:
 			"base_cd": maxf(0.65, def.cooldown),
 			"static_haste": base_haste,
 			"flat_dmg": flat_dmg,
-			"extra_spice": int(incoming_spice.get(inst.uid, 0)),
+			"extra_spice": int(incoming_spice.get(inst.uid, 0)) + spice_cells + garnish_spice,
 			"star_targets": targets,
+			"relay_target_uids": relay_uids,
+			"relay_window_start": 0.0,
+			"relay_recv_count": 0,
+			"cell_count": grid.get_item_cells(inst).size(),
 			"stall_cd": 0.0,
 		}
 		_entries.append(entry)
@@ -328,14 +377,25 @@ func step(dt: float) -> Array[V2Types.BattleEvent]:
 		var fev := _make_event("frenzy_start", -1, "", 0.0, false, "大快朵颐狂热期！全场加速加伤！")
 		frame_events.append(fev)
 
-	# 2. Regenerate stamina
+	# 2. Regenerate stamina (+ Course Synergy: Bakery 4+ every 4.0s)
 	stamina = minf(max_stamina, stamina + stamina_regen * dt)
+	if active_synergies.has("course_bakery"):
+		_bakery_synergy_timer += dt
+		while _bakery_synergy_timer >= 4.0 and not finished:
+			_bakery_synergy_timer -= 4.0
+			stamina = minf(max_stamina, stamina + 1.2)
+			_add_heat(1, frame_events)
+			var bsev := _make_event("synergy_proc", -1, "mini_stove", 0.0, false, "焦香烘焙坊：火候+1.2 · 炙烤+1")
+			bsev.status_id = V2Types.Status.HEAT
+			bsev.status_delta = 1
+			frame_events.append(bsev)
 
-	# 3. Advance global spice DoT tick
+	# 3. Advance global spice DoT tick (accelerated by Course Synergy: Spice 4+)
 	if spice_stacks > 0:
+		var spice_interval: float = 1.1 if active_synergies.has("course_spice") else SPICE_TICK_INTERVAL
 		_spice_timer += dt
-		while _spice_timer >= SPICE_TICK_INTERVAL and not finished:
-			_spice_timer -= SPICE_TICK_INTERVAL
+		while _spice_timer >= spice_interval and not finished:
+			_spice_timer -= spice_interval
 			var mult: float = 1.55 if relics.has("spice_overload") else 1.0
 			var dot_dmg: float = float(spice_stacks) * 2.5 * mult * get_frenzy_mult()
 			_apply_tasty_damage(dot_dmg, false, -1, "", "spice_tick", frame_events)
@@ -343,9 +403,10 @@ func step(dt: float) -> Array[V2Types.BattleEvent]:
 			if finished:
 				return frame_events
 
-	# 4. Compute dynamic global haste modifier from Heat & Chill
+	# 4. Compute dynamic global haste modifier from Heat, Chill & Dessert Synergy
 	var heat_haste: float = minf(1.50, float(heat_stacks) * 0.03)
 	var chill_slow: float = minf(0.45, float(chill_stacks) * 0.04)
+	var dessert_syn_haste: float = 0.08 if (active_synergies.has("course_dessert") and chef_shield > 0.5) else 0.0
 	var frenzy_haste: float = 1.0 + (0.04 * maxf(0.0, elapsed - frenzy_start_sec))
 
 	# 5. Advance each dish cooldown & fire when ready
@@ -356,7 +417,7 @@ func step(dt: float) -> Array[V2Types.BattleEvent]:
 		var def: V2Types.DishDef = e["def"] as V2Types.DishDef
 		var uid: int = int(e["uid"])
 		var static_haste: float = float(e["static_haste"])
-		var speed_mult: float = maxf(0.35, (1.0 + static_haste + heat_haste - chill_slow) * frenzy_haste)
+		var speed_mult: float = maxf(0.35, (1.0 + static_haste + heat_haste + dessert_syn_haste - chill_slow) * frenzy_haste)
 		if frozen_uids.has(uid):
 			speed_mult *= 0.45
 		var base_cd: float = float(e["base_cd"])
@@ -419,12 +480,16 @@ func build_result() -> V2Types.BattleResult:
 	res.target_hunger = customer_target
 	res.chef_hp_left = maxf(0.0, chef_hp)
 	res.chef_max_hp = chef_max_hp
+	res.chef_shield_left = maxf(0.0, chef_shield)
 	res.gold_earned = gold_earned
 	res.max_combo = max_combo
 	res.total_crits = total_crits
+	res.max_spice_reached = max_spice_reached
+	res.total_relays_triggered = total_relays_triggered
 	res.frenzy_reached = frenzy_active
 	res.ultimate_used = ult_used
 	res.boss_skills_triggered = boss_skills_triggered
+	res.active_synergy_ids = active_synergies.duplicate()
 	res.events = _all_events.duplicate()
 
 	var stats: Array[V2Types.ItemBattleStat] = []
@@ -448,21 +513,24 @@ func _fire_dish(e: Dictionary, out_events: Array[V2Types.BattleEvent]) -> void:
 	var scale: float = inst.star_scale()
 	var fusion_mult: float = 1.25 if (def.is_fusion and relics.has("fusion_catalyst")) else 1.0
 
-	# Stamina gain & overflow bonus
+	# Stamina gain & overflow bonus (+ Double Garnish +0.30 stamina)
 	var overflow_bonus: float = 0.0
-	if def.stamina_gain > 0.0:
-		var next_stam: float = stamina + def.stamina_gain
+	var total_stam_gain: float = def.stamina_gain + (0.30 if inst.garnishes.has("garnish_double") else 0.0)
+	if total_stam_gain > 0.0:
+		var next_stam: float = stamina + total_stam_gain
 		if next_stam > max_stamina and def.stamina_overflow_dmg > 0.0:
 			overflow_bonus = def.stamina_overflow_dmg * scale
 		stamina = minf(max_stamina, next_stam)
 
-	# Cleanse chill
-	if def.cleanse_chill > 0 and chill_stacks > 0:
-		chill_stacks = maxi(0, chill_stacks - def.cleanse_chill)
+	# Cleanse chill (+ Torch Garnish cleanses 1)
+	var total_cleanse: int = def.cleanse_chill + (1 if inst.garnishes.has("garnish_torch") else 0)
+	if total_cleanse > 0 and chill_stacks > 0:
+		chill_stacks = maxi(0, chill_stacks - total_cleanse)
 
-	# Status gains
-	if def.heat_gain > 0:
-		_add_heat(def.heat_gain, out_events)
+	# Status gains (+ Torch / Honey Garnishes)
+	var total_heat_gain: int = def.heat_gain + (1 if inst.garnishes.has("garnish_torch") else 0)
+	if total_heat_gain > 0:
+		_add_heat(total_heat_gain, out_events)
 		# Heat melts Boss frost on board dishes!
 		if not frozen_uids.is_empty():
 			var melted: Array[int] = []
@@ -475,13 +543,14 @@ func _fire_dish(e: Dictionary, out_events: Array[V2Types.BattleEvent]) -> void:
 					frozen_uids[fuid] = rem
 			for fuid: int in melted:
 				frozen_uids.erase(fuid)
-	if def.sweet_gain > 0:
-		sweet_stacks += def.sweet_gain
+	var total_sweet_gain: int = def.sweet_gain + (1 if inst.garnishes.has("garnish_honey") else 0)
+	if total_sweet_gain > 0:
+		sweet_stacks += total_sweet_gain
 	if def.luck_gain > 0:
 		luck_stacks += def.luck_gain
 
-	# Shield & Heal
-	var shield_delta: float = def.shield_gain * scale * fusion_mult
+	# Shield & Heal (+ Honey Garnish +6 shield)
+	var shield_delta: float = (def.shield_gain * scale * fusion_mult) + ((6.0 * scale) if inst.garnishes.has("garnish_honey") else 0.0)
 	if shield_delta > 0.0:
 		if relics.has("sweet_fortress"):
 			shield_delta *= 1.25
@@ -491,10 +560,11 @@ func _fire_dish(e: Dictionary, out_events: Array[V2Types.BattleEvent]) -> void:
 	if heal_delta > 0.0:
 		chef_hp = minf(chef_max_hp, chef_hp + heal_delta)
 
-	# Spice infliction (own + neighbor star enchant)
+	# Spice infliction (own + neighbor star enchant + SPICE_GRILL cell + Chili garnish)
 	var spice_add: int = def.spice_inflict + int(e["extra_spice"])
 	if spice_add > 0:
 		spice_stacks += spice_add
+		max_spice_reached = maxi(max_spice_reached, spice_stacks)
 
 	# Gold drop
 	var gold_delta: int = def.gold_gain
@@ -519,27 +589,45 @@ func _fire_dish(e: Dictionary, out_events: Array[V2Types.BattleEvent]) -> void:
 	if chef != null and chef.id == "afu":
 		chef_dmg_mult += minf(0.48, float(int(held_gold / 8)) * 0.08)
 
-	raw_dmg *= fusion_mult * chef_dmg_mult * get_frenzy_mult()
+	# Course Synergy: Chef's Select (<=5 dishes, >=14 cells -> multi-cell dishes +28% dmg & +20% crit)
+	var is_chef_select_big: bool = (active_synergies.has("course_chef_select") and int(e.get("cell_count", 1)) >= 2)
+	var syn_dmg_mult: float = 1.28 if is_chef_select_big else 1.0
+
+	raw_dmg *= fusion_mult * chef_dmg_mult * syn_dmg_mult * get_frenzy_mult()
 
 	# Crit calculation
 	var crit_chance: float = 0.08 + float(luck_stacks) * 0.05
 	if def.crit_bonus_per_gold > 0.0:
 		crit_chance += float(held_gold + gold_earned) * def.crit_bonus_per_gold
-	crit_chance = clampf(crit_chance, 0.0, 0.90)
+	if inst.garnishes.has("garnish_goldleaf"):
+		crit_chance += 0.06
+	if active_synergies.has("course_spice"):
+		crit_chance += 0.10
+	if is_chef_select_big:
+		crit_chance += 0.20
+	crit_chance = clampf(crit_chance, 0.0, 0.92)
 	var crit_mult: float = 2.10 if relics.has("crit_feast") else 1.75
+	if chef != null and chef.id == "ajiao" and spice_stacks > 0:
+		crit_mult += minf(0.60, float(spice_stacks) * 0.020)
 	if boss_phase2_active and customer != null and customer.boss_skill_id == "final_feast":
 		crit_mult += 0.25
 
 	var hits: int = maxi(1, def.hit_count)
 	var per_hit_base: float = raw_dmg / float(hits)
+	var has_goldleaf: bool = inst.garnishes.has("garnish_goldleaf")
 	for _h: int in range(hits):
 		if finished:
 			break
 		var is_crit: bool = rng.randf() < crit_chance
 		var hit_dmg: float = per_hit_base * (crit_mult if is_crit else 1.0)
+		var crit_gold_proc: int = 0
 		if is_crit:
 			total_crits += 1
 			stat.crits += 1
+			if has_goldleaf and rng.randf() < 0.35:
+				crit_gold_proc = 1
+				gold_earned += 1
+				stat.total_gold += 1
 		combo_count += 1
 		max_combo = maxi(max_combo, combo_count)
 		stat.total_damage += hit_dmg
@@ -548,7 +636,78 @@ func _fire_dish(e: Dictionary, out_events: Array[V2Types.BattleEvent]) -> void:
 		if _h == 0:
 			ev.shield = shield_delta
 			ev.heal = heal_delta
-			ev.gold = gold_delta
+			ev.gold = gold_delta + crit_gold_proc
+		elif crit_gold_proc > 0:
+			ev.gold = crit_gold_proc
+
+	# Garnish: Double Portion Sticker (22% chance extra 65% hit)
+	if not finished and inst.garnishes.has("garnish_double") and rng.randf() < 0.22:
+		var is_crit_d: bool = rng.randf() < crit_chance
+		var d_dmg: float = (per_hit_base * 0.65) * (crit_mult if is_crit_d else 1.0)
+		var d_gold: int = 0
+		if is_crit_d:
+			total_crits += 1
+			stat.crits += 1
+			if has_goldleaf and rng.randf() < 0.35:
+				d_gold = 1
+				gold_earned += 1
+				stat.total_gold += 1
+		combo_count += 1
+		max_combo = maxi(max_combo, combo_count)
+		stat.total_damage += d_dmg
+		var dev: V2Types.BattleEvent = _apply_tasty_damage(d_dmg, is_crit_d, inst.uid, def.id, "dish_trigger", out_events, "双倍连击!")
+		dev.gold = d_gold
+
+	# Course Synergy: Imperial Feast (4 archetypes >=1 -> legendary fusion fires rainbow orb)
+	if not finished and def.is_fusion and active_synergies.has("course_feast"):
+		var rainbow_dmg: float = 22.0 * scale * chef_dmg_mult * get_frenzy_mult()
+		var cycle_idx: int = posmod(_feast_cycle, 4)
+		_feast_cycle += 1
+		match cycle_idx:
+			0:
+				_add_heat(1, out_events)
+			1:
+				sweet_stacks += 1
+			2:
+				spice_stacks += 1
+				max_spice_reached = maxi(max_spice_reached, spice_stacks)
+			_:
+				luck_stacks += 1
+		combo_count += 1
+		max_combo = maxi(max_combo, combo_count)
+		stat.total_damage += rainbow_dmg
+		_apply_tasty_damage(rainbow_dmg, true, inst.uid, def.id, "synergy_proc", out_events, "满汉全席彩弹!")
+
+	# Wok-Hei Heat Relay (directional CD boost with per-second anti-infinite-loop cap)
+	if not finished and def.relay_cd_boost > 0.0:
+		var relay_targets: Array = e.get("relay_target_uids", []) as Array
+		for tgt_uid_v: Variant in relay_targets:
+			var tgt_uid: int = int(tgt_uid_v)
+			if not _entry_by_uid.has(tgt_uid):
+				continue
+			var tgt_e: Dictionary = _entry_by_uid[tgt_uid] as Dictionary
+			var win_start: float = float(tgt_e.get("relay_window_start", 0.0))
+			if elapsed - win_start >= 1.0:
+				tgt_e["relay_window_start"] = elapsed
+				tgt_e["relay_recv_count"] = 0
+			var recv_cnt: int = int(tgt_e.get("relay_recv_count", 0))
+			if recv_cnt >= V2Types.MAX_RELAY_PER_SEC:
+				continue
+			tgt_e["relay_recv_count"] = recv_cnt + 1
+			var tgt_base: float = maxf(0.1, float(tgt_e.get("base_cd", 2.0)))
+			var new_cd: float = minf(tgt_base, float(tgt_e.get("cd_timer", 0.0)) + tgt_base * def.relay_cd_boost)
+			tgt_e["cd_timer"] = new_cd
+			total_relays_triggered += 1
+			var rev := _make_event(
+				"heat_relay",
+				inst.uid,
+				def.id,
+				def.relay_cd_boost,
+				false,
+				"锅气传导 +%d%%" % int(roundf(def.relay_cd_boost * 100.0))
+			)
+			rev.target_uid = tgt_uid
+			out_events.append(rev)
 
 	# Permanent cross-stage growth
 	if commit_growth:
@@ -671,11 +830,11 @@ func _execute_chef_ultimate(out_events: Array[V2Types.BattleEvent]) -> void:
 				max_combo = maxi(max_combo, combo_count)
 				_apply_tasty_damage(per_ball, true, -1, "molten_butter_oven", "chef_passive", out_events, "炽焰火球!")
 		"lulu":
-			var sh_add: float = (22.0 + float(stg) * 4.0) * (1.25 if relics.has("sweet_fortress") else 1.0)
+			var sh_add: float = (14.0 + float(stg) * 2.5) * (1.25 if relics.has("sweet_fortress") else 1.0)
 			chef_shield += sh_add
 			chef_hp = minf(chef_max_hp, chef_hp + 10.0)
 			luck_stacks += 3
-			var burst: float = minf(210.0 + float(stg) * 16.0, chef_shield * 0.48) * f_mult
+			var burst: float = minf(150.0 + float(stg) * 12.0, chef_shield * 0.36) * f_mult
 			var uev2 := _make_event("chef_ultimate", -1, "berry_cloud_sundae", burst, true, "露露必杀 · 圣霜甜盾!")
 			uev2.shield = sh_add
 			uev2.heal = 10.0
@@ -683,6 +842,20 @@ func _execute_chef_ultimate(out_events: Array[V2Types.BattleEvent]) -> void:
 			combo_count += 1
 			max_combo = maxi(max_combo, combo_count)
 			_apply_tasty_damage(burst, true, -1, "berry_cloud_sundae", "chef_passive", out_events, "圣盾反击!")
+		"ajiao":
+			# Ajiao: Red Oil Wok Burst -> 2x Spice burst damage WITHOUT clearing stacks + 3 Spice!
+			var spice_r_mult: float = 1.55 if relics.has("spice_overload") else 1.0
+			var spice_burst_dmg: float = (24.0 + float(stg) * 7.0 + float(spice_stacks) * 5.0 * spice_r_mult) * f_mult
+			spice_stacks += 3
+			max_spice_reached = maxi(max_spice_reached, spice_stacks)
+			var uev_aj := _make_event("chef_ultimate", -1, "inferno_chili_wok", spice_burst_dmg, true, "阿椒必杀 · 红油爆锅! 2×辛香爆发不消层")
+			uev_aj.status_id = V2Types.Status.SPICE
+			uev_aj.status_delta = 3
+			out_events.append(uev_aj)
+			total_crits += 1
+			combo_count += 1
+			max_combo = maxi(max_combo, combo_count)
+			_apply_tasty_damage(spice_burst_dmg, true, -1, "inferno_chili_wok", "chef_passive", out_events, "红油爆锅!")
 		_:
 			# Afu: Gold Rain guaranteed crit + 3 gold!
 			gold_earned += 3
@@ -737,16 +910,16 @@ func _fire_customer_attack(out_events: Array[V2Types.BattleEvent]) -> void:
 		var fev_boss := _make_event("boss_skill", -1, customer.id, 0.0, false, "【挑食霜冻】冰封 %d 件料理 %.1fs!" % [f_count, V2Types.BOSS_FROST_DURATION])
 		out_events.append(fev_boss)
 
-	# Chef Lulu passive: every 22 shield absorbed reflects 22 tasty damage + 1 Luck (max 2 triggers per attack)
+	# Chef Lulu passive: every 28 shield absorbed reflects 16 tasty damage + 1 Luck (max 2 triggers per attack)
 	if absorbed > 0.0 and chef != null and chef.id == "lulu" and chef_hp > 0.0:
 		_lulu_shield_absorbed += absorbed
 		var procs: int = 0
-		while _lulu_shield_absorbed >= 22.0 and procs < 2 and not finished:
-			_lulu_shield_absorbed -= 22.0
+		while _lulu_shield_absorbed >= 28.0 and procs < 2 and not finished:
+			_lulu_shield_absorbed -= 28.0
 			procs += 1
 			luck_stacks += 1
-			_apply_tasty_damage(22.0 * get_frenzy_mult(), false, -1, "cream_puff", "chef_passive", out_events, "露露甜蜜反击!")
-		_lulu_shield_absorbed = minf(_lulu_shield_absorbed, 21.0)
+			_apply_tasty_damage(16.0 * get_frenzy_mult(), false, -1, "cream_puff", "chef_passive", out_events, "露露甜蜜反击!")
+		_lulu_shield_absorbed = minf(_lulu_shield_absorbed, 27.0)
 
 	if chef_hp <= 0.0 and not finished:
 		won = false

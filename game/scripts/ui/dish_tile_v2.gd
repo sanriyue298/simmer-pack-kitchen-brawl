@@ -12,6 +12,7 @@ var occupied_offsets: Array[Vector2i] = [Vector2i(0, 0)]
 var grid_span: Vector2i = Vector2i(1, 1)
 var star_offsets_rotated: Array[Vector2i] = []
 var star_active_flags: Array[bool] = []
+var relay_offsets_rotated: Array[Vector2i] = []
 
 var cooldown_ratio: float = 0.0
 var frost_ratio: float = 0.0
@@ -89,10 +90,19 @@ func setup(
 
 	star_offsets_rotated.clear()
 	star_active_flags.clear()
-	if dish_def != null and not dish_def.star_offsets.is_empty():
-		star_offsets_rotated = V2Types.rotate_star_offsets(dish_def.star_offsets, dish_def.shape_kind, rot)
-		for _i: int in range(star_offsets_rotated.size()):
-			star_active_flags.append(false)
+	relay_offsets_rotated.clear()
+	if dish_def != null:
+		var combined_stars: Array[Vector2i] = dish_def.star_offsets.duplicate()
+		if instance != null:
+			for ex_off: Vector2i in instance.extra_star_offsets:
+				if not combined_stars.has(ex_off):
+					combined_stars.append(ex_off)
+		if not combined_stars.is_empty():
+			star_offsets_rotated = V2Types.rotate_star_offsets(combined_stars, dish_def.shape_kind, rot)
+			for _i: int in range(star_offsets_rotated.size()):
+				star_active_flags.append(false)
+		if not dish_def.relay_offsets.is_empty() and dish_def.relay_cd_boost > 0.0:
+			relay_offsets_rotated = V2Types.rotate_star_offsets(dish_def.relay_offsets, dish_def.shape_kind, rot)
 
 	_load_textures()
 	_refresh_foil_material()
@@ -452,12 +462,15 @@ func _draw() -> void:
 		_draw_legendary_decorations(visual_center)
 
 	_draw_star_level_badge()
+	_draw_garnish_badges()
 	if show_name_tag:
 		_draw_name_pill()
 
-	# 7. Directional ★ Star-slot hints on outer edges
+	# 7. Directional ★ Star-slot & Wok-Hei Relay hints on outer edges
 	if show_star_hints and not star_offsets_rotated.is_empty():
 		_draw_star_hints()
+	if show_star_hints and not relay_offsets_rotated.is_empty():
+		_draw_relay_edge_hints()
 
 	# 8. Floating "缺火候" bubble when stamina stalled
 	if _stall_label_timer > 0.0:
@@ -612,6 +625,52 @@ func _draw_star_level_badge() -> void:
 	for i: int in range(star_lv):
 		var sc := Vector2(start_x + float(i) * step_x, cy)
 		UiThemeV2.draw_star(self, sc, 5.2, star_col, UiThemeV2.COCOA_DARK, true, 1.0)
+
+
+func _draw_garnish_badges() -> void:
+	if instance == null or instance.garnishes.is_empty() or catalog == null:
+		return
+	var top_right_cell: Vector2i = occupied_offsets[0]
+	for c: Vector2i in occupied_offsets:
+		if c.x > top_right_cell.x or (c.x == top_right_cell.x and c.y < top_right_cell.y):
+			top_right_cell = c
+	var f_bold: Font = UiThemeV2.get_font_bold()
+	var y_off: float = 22.0 if (dish_def != null and dish_def.is_fusion) else 5.0
+	var bx_right: float = float(top_right_cell.x + 1) * cell_px - 5.0
+	var by_top: float = float(top_right_cell.y) * cell_px + y_off
+	for i: int in range(mini(2, instance.garnishes.size())):
+		var gid: String = instance.garnishes[i]
+		var gdef: V2Types.GarnishDef = catalog.get_garnish(gid)
+		var tag_txt: String = gdef.short_tag if gdef != null else "调"
+		var acc_c: Color = UiThemeV2.get_accent_color(gdef.accent_key) if gdef != null else UiThemeV2.COL_FORTUNE
+		var r_sz: float = 17.0
+		var rx: float = bx_right - r_sz - float(i) * (r_sz + 2.5)
+		var br := Rect2(Vector2(rx, by_top), Vector2(r_sz, r_sz))
+		UiThemeV2.draw_rounded_box(self, br, acc_c, UiThemeV2.COCOA_DARK, 8.5, 1.4)
+		draw_string(f_bold, Vector2(br.position.x, br.position.y + 12.5), tag_txt, HORIZONTAL_ALIGNMENT_CENTER, br.size.x, 10, UiThemeV2.CREAM_BG)
+
+
+func _draw_relay_edge_hints() -> void:
+	for target_cell: Vector2i in relay_offsets_rotated:
+		var nearest_own: Vector2i = occupied_offsets[0]
+		var best_dist: int = 999
+		for own: Vector2i in occupied_offsets:
+			var d: int = absi(target_cell.x - own.x) + absi(target_cell.y - own.y)
+			if d < best_dist:
+				best_dist = d
+				nearest_own = own
+		var dir := Vector2(float(target_cell.x - nearest_own.x), float(target_cell.y - nearest_own.y))
+		if dir.length_squared() < 0.01:
+			continue
+		var u: Vector2 = dir.normalized()
+		var perp := Vector2(-u.y, u.x)
+		var own_center := Vector2((float(nearest_own.x) + 0.5) * cell_px, (float(nearest_own.y) + 0.5) * cell_px)
+		var tip: Vector2 = own_center + u * (cell_px * 0.47)
+		var base: Vector2 = tip - u * 8.0
+		var tri := PackedVector2Array([tip, base + perp * 5.2, base - perp * 5.2])
+		draw_colored_polygon(tri, Color(1.0, 0.78, 0.16, 0.96))
+		var poly := PackedVector2Array([tip, base + perp * 5.2, base - perp * 5.2, tip])
+		draw_polyline(poly, UiThemeV2.COCOA_DARK, 1.3, true)
 
 
 func _draw_name_pill() -> void:

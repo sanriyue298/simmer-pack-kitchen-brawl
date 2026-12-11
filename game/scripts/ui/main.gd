@@ -2,7 +2,7 @@ extends Control
 
 const ARENA_RATIO: float = 0.336
 const BOARD_RATIO: float = 0.372
-const CHEF_CYCLE: Array[String] = ["bobo", "lulu", "afu"]
+const CHEF_CYCLE: Array[String] = ["bobo", "lulu", "afu", "ajiao"]
 
 enum AppScreen {
 	LOBBY = 0,
@@ -27,10 +27,12 @@ var _pouch_rot: int = 0
 var _selected_storage_uid: int = -1
 
 # Cross-widget drag state
-var _drag_mode: String = "" # "", "board", "storage", "offer"
+var _drag_mode: String = "" # "", "board", "storage", "offer", "garnish_offer", "garnish_pantry"
 var _drag_inst: V2Types.DishInstance = null
 var _drag_offer_idx: int = -1
 var _drag_def: V2Types.DishDef = null
+var _drag_garnish_def: V2Types.GarnishDef = null
+var _drag_garnish_badge: Control = null
 var _drag_rot: int = 0
 var _drag_floating_tile: DishTileV2 = null
 var _drag_prev_x: float = 0.0
@@ -174,6 +176,9 @@ func _build_ui() -> void:
 	_shop.offer_buy_requested.connect(_on_shop_buy_requested)
 	_shop.offer_lock_toggled.connect(_on_shop_lock_toggled)
 	_shop.offer_drag_started.connect(_on_shop_drag_started)
+	_shop.garnish_offer_drag_started.connect(_on_garnish_offer_drag_started)
+	_shop.pantry_garnish_clicked.connect(_on_pantry_garnish_clicked)
+	_shop.pantry_garnish_drag_started.connect(_on_pantry_garnish_drag_started)
 	_shop.storage_dish_clicked.connect(_on_storage_dish_clicked)
 	_shop.storage_drag_started.connect(_on_storage_drag_started)
 	_shop.reroll_requested.connect(_on_shop_reroll_requested)
@@ -640,6 +645,7 @@ func _sync_all_views() -> void:
 			run_state.max_hearts,
 			run_state.ascension_level
 		)
+		_arena.set_bounty_order(run_state.active_bounty)
 		if meta_profile != null:
 			_arena.set_auto_ult_state(meta_profile.auto_ult_enabled)
 	if _board != null:
@@ -768,6 +774,19 @@ func _rotate_active_drag() -> void:
 
 
 func _update_active_drag(global_pos: Vector2) -> void:
+	if _drag_mode == "garnish_offer" or _drag_mode == "garnish_pantry":
+		if _drag_garnish_badge != null:
+			_drag_garnish_badge.position = global_pos - _drag_layer.global_position - _drag_garnish_badge.size * 0.5
+		if _board != null and _drag_garnish_def != null:
+			var hov_uid: int = -1
+			if _board.is_global_point_in_grid(global_pos):
+				var hc: Vector2i = _board.screen_to_cell(global_pos)
+				var hinst: V2Types.DishInstance = run_state.grid.get_item_at(hc) if run_state.grid.is_in_bounds(hc) else null
+				if hinst != null:
+					hov_uid = hinst.uid
+			_board.set_garnish_drag_preview(true, _drag_garnish_def.id, hov_uid)
+		return
+
 	if _drag_floating_tile != null:
 		var delta_p: Vector2 = global_pos - _drag_prev_pos
 		_drag_prev_x = global_pos.x
@@ -803,6 +822,7 @@ func _finish_active_drag(global_pos: Vector2) -> void:
 	var mode: String = _drag_mode
 	var inst: V2Types.DishInstance = _drag_inst
 	var def: V2Types.DishDef = _drag_def
+	var gdef: V2Types.GarnishDef = _drag_garnish_def
 	var offer_idx: int = _drag_offer_idx
 	var rot: int = _drag_rot
 	var drop_info: Dictionary = _board.get_drag_drop_target() if _board != null else {}
@@ -811,6 +831,37 @@ func _finish_active_drag(global_pos: Vector2) -> void:
 	var in_storage: bool = (_shop != null and _shop.is_global_point_in_storage(global_pos))
 
 	_end_drag()
+
+	if mode == "garnish_offer" or mode == "garnish_pantry":
+		var g_feedback: String = ""
+		var g_bounce_uid: int = -1
+		if in_grid and gdef != null:
+			var drop_c: Vector2i = _board.screen_to_cell(global_pos)
+			var target_d: V2Types.DishInstance = run_state.grid.get_item_at(drop_c) if run_state.grid.is_in_bounds(drop_c) else null
+			if target_d != null:
+				var ok_apply: bool = false
+				if mode == "garnish_offer":
+					var bres: Dictionary = run_state.buy_garnish_offer_to_dish(offer_idx, target_d.uid)
+					ok_apply = bool(bres.get("applied", false))
+				else:
+					ok_apply = run_state.apply_pantry_garnish(offer_idx, target_d.uid)
+				if ok_apply:
+					var tdef: V2Types.DishDef = catalog.get_dish(target_d.dish_id)
+					g_feedback = "附魔成功！已为【%s】撒上【%s】！" % [tdef.display_name if tdef != null else target_d.dish_id, gdef.display_name]
+					g_bounce_uid = target_d.uid
+					if _audio != null:
+						_audio.play_fusion_link()
+				else:
+					g_feedback = "无法附魔：该料理已有 2 枚调味或已附魔相同风味"
+					if _audio != null:
+						_audio.play_error()
+		_autosave_run()
+		_sync_all_views()
+		if g_bounce_uid >= 0 and _board != null:
+			_board.play_tile_bounce(g_bounce_uid, 1.35)
+		if not g_feedback.is_empty() and _board != null:
+			_board.set_inspect_message(g_feedback)
+		return
 
 	var feedback: String = ""
 	var bounce_uid: int = -1
@@ -939,17 +990,48 @@ func _end_drag() -> void:
 	_drag_mode = ""
 	_drag_inst = null
 	_drag_def = null
+	_drag_garnish_def = null
 	_drag_offer_idx = -1
 	_drag_rot = 0
 	if _drag_floating_tile != null:
 		_drag_floating_tile.queue_free()
 		_drag_floating_tile = null
+	if _drag_garnish_badge != null:
+		_drag_garnish_badge.queue_free()
+		_drag_garnish_badge = null
 	if _drag_rotate_btn != null:
 		_drag_rotate_btn.visible = false
 	if _board != null:
 		_board.clear_drag_preview()
+		_board.set_garnish_drag_preview(false, "", -1)
 	if _shop != null:
 		_shop.set_drag_feedback(false, false, false, 0, -1)
+
+
+func _begin_garnish_drag(mode: String, idx: int, gdef: V2Types.GarnishDef, global_pos: Vector2) -> void:
+	_end_drag()
+	if gdef == null:
+		return
+	_drag_mode = mode
+	_drag_offer_idx = idx
+	_drag_garnish_def = gdef
+	var badge := Panel.new()
+	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	badge.size = Vector2(96.0, 38.0)
+	var acc: Color = UiThemeV2.get_accent_color(gdef.accent_key)
+	badge.add_theme_stylebox_override("panel", UiThemeV2.make_panel_style(acc, UiThemeV2.COCOA_DARK, 12, 2, 4))
+	var lbl := Label.new()
+	lbl.text = "撒·" + gdef.display_name
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	lbl.size = badge.size
+	lbl.add_theme_font_override("font", UiThemeV2.get_font_bold())
+	lbl.add_theme_font_size_override("font_size", 12)
+	lbl.add_theme_color_override("font_color", UiThemeV2.CREAM_BG)
+	badge.add_child(lbl)
+	_drag_garnish_badge = badge
+	_drag_layer.add_child(_drag_garnish_badge)
+	_update_active_drag(global_pos)
 
 
 # --- Board & Shop Signals ---
@@ -1237,6 +1319,12 @@ func _on_shop_buy_requested(offer_index: int) -> void:
 		_pouch_rot = 0
 		_autosave_run()
 		_sync_all_views()
+	elif kind == "garnish":
+		var gid_b: String = str(res.get("garnish_id", ""))
+		var gdef_b: V2Types.GarnishDef = catalog.get_garnish(gid_b)
+		_autosave_run()
+		_sync_all_views()
+		_board.set_inspect_message("已购入调味瓶【%s】至备菜区上方调味架！拖到盘面料理即可撒粉附魔" % (gdef_b.display_name if gdef_b != null else gid_b))
 	else:
 		var inst: V2Types.DishInstance = res.get("instance", null) as V2Types.DishInstance
 		var auto_m: bool = bool(res.get("auto_merged", false))
@@ -1258,6 +1346,39 @@ func _on_shop_drag_started(offer_index: int, dish_def: V2Types.DishDef, global_p
 	if run_state.phase != RunStateV2.Phase.PREP:
 		return
 	_begin_drag("offer", null, dish_def, offer_index, global_pos)
+
+
+func _on_garnish_offer_drag_started(offer_index: int, gdef: V2Types.GarnishDef, global_pos: Vector2) -> void:
+	if run_state.phase != RunStateV2.Phase.PREP:
+		return
+	_begin_garnish_drag("garnish_offer", offer_index, gdef, global_pos)
+
+
+func _on_pantry_garnish_drag_started(pantry_index: int, gdef: V2Types.GarnishDef, global_pos: Vector2) -> void:
+	if run_state.phase != RunStateV2.Phase.PREP:
+		return
+	_begin_garnish_drag("garnish_pantry", pantry_index, gdef, global_pos)
+
+
+func _on_pantry_garnish_clicked(pantry_index: int) -> void:
+	if run_state.phase != RunStateV2.Phase.PREP or pantry_index < 0 or pantry_index >= run_state.garnish_pantry.size():
+		return
+	var gid: String = run_state.garnish_pantry[pantry_index]
+	var gdef: V2Types.GarnishDef = catalog.get_garnish(gid)
+	if _board != null and _board.selected_uid >= 0:
+		var sel_uid: int = _board.selected_uid
+		if run_state.apply_pantry_garnish(pantry_index, sel_uid):
+			var inst: V2Types.DishInstance = run_state.grid.get_item_by_uid(sel_uid)
+			var ddef: V2Types.DishDef = catalog.get_dish(inst.dish_id) if inst != null else null
+			if _audio != null:
+				_audio.play_fusion_link()
+			_autosave_run()
+			_sync_all_views()
+			_board.play_tile_bounce(sel_uid, 1.35)
+			_board.set_inspect_message("附魔成功！已为【%s】撒上【%s】！" % [ddef.display_name if ddef != null else "", gdef.display_name if gdef != null else gid])
+			return
+	if _board != null:
+		_board.set_inspect_message("请把【%s】直接拖到盘面任意料理上撒粉附魔（或先点选料理再点击调味瓶）" % (gdef.display_name if gdef != null else gid))
 
 
 func _on_storage_dish_clicked(uid: int) -> void:
@@ -1384,6 +1505,8 @@ func _process(delta: float) -> void:
 				_board.trigger_dish_fire(ev.source_uid, ev.is_crit)
 			elif ev.kind == "stamina_stall":
 				_board.trigger_dish_stall(ev.source_uid)
+			elif ev.kind == "heat_relay":
+				_board.trigger_heat_relay(ev.source_uid, ev.target_uid)
 
 		_arena.sync_from_sim(active_sim)
 		if not all_events.is_empty():

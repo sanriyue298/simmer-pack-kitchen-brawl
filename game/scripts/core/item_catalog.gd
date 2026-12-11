@@ -2,8 +2,8 @@ class_name ItemCatalog
 extends RefCounted
 
 const STAGE_HUNGERS: Array[float] = [
-	280.0, 650.0, 1480.0, 2900.0, 5200.0,
-	8800.0, 14000.0, 21000.0, 29500.0, 40500.0,
+	320.0, 840.0, 2120.0, 4400.0, 8000.0,
+	13800.0, 22200.0, 33600.0, 47600.0, 65000.0,
 ]
 const ENDLESS_HUNGER_FACTOR: float = 1.30
 
@@ -20,6 +20,10 @@ var _relic_order: Array[String] = []
 var _customers: Array[V2Types.CustomerDef] = []
 var _events: Dictionary = {} # id -> V2Types.KitchenEventDef
 var _event_order: Array[String] = []
+var _garnishes: Dictionary = {} # id -> V2Types.GarnishDef
+var _garnish_order: Array[String] = []
+var _synergies: Dictionary = {} # id -> V2Types.CourseSynergyDef
+var _synergy_order: Array[String] = []
 
 
 func _init() -> void:
@@ -28,6 +32,8 @@ func _init() -> void:
 	_register_pouches()
 	_register_chefs()
 	_register_relics()
+	_register_garnishes()
+	_register_course_synergies()
 	_register_customers()
 	_register_events()
 
@@ -76,6 +82,11 @@ func _make_dish(cfg: Dictionary) -> V2Types.DishDef:
 	d.star_self_haste_per_filled = float(cfg.get("star_self_haste", 0.0))
 	d.star_neighbor_perm_growth = float(cfg.get("star_nb_perm", 0.0))
 
+	var raw_relays: Array = cfg.get("relay", []) as Array
+	for r_v: Variant in raw_relays:
+		d.relay_offsets.append(r_v as Vector2i)
+	d.relay_cd_boost = float(cfg.get("relay_boost", 0.0))
+
 	d.description = str(cfg.get("desc", ""))
 	d.sprite_path = "res://assets/sprites/dishes/%s.png" % d.id
 	return d
@@ -103,13 +114,15 @@ func _register_base_dishes() -> void:
 			"id": "mini_stove", "name": "迷你烘焙炉", "arch": B, "rarity": C, "tier": 1, "cost": 3, "shape": S1,
 			"cd": 2.4, "stam_cost": 0.0, "stam_gain": 0.35, "dmg": 7.0, "heat": 1, "cleanse": 1,
 			"stars": [UP, RT, DN, LT], "star_nb_haste": 0.16,
-			"desc": "核心火源：0耗火候，叠1层🔥炙烤并驱散凉掉；★位料理加速 +16%。",
+			"relay": [RT], "relay_boost": 0.20,
+			"desc": "核心火源：0耗火候，叠1层🔥炙烤并驱散凉掉；★位加速+16%，触发向右传导+20%冷却！",
 		},
 		{
 			"id": "butter_splitter", "name": "黄油分流块", "arch": B, "rarity": C, "tier": 1, "cost": 4, "shape": S1,
 			"cd": 2.5, "stam_cost": 0.0, "stam_gain": 0.65, "dmg": 6.0, "heat": 1,
 			"stars": [LT, RT], "star_nb_dmg": 4.0, "star_nb_haste": 0.10,
-			"desc": "丝滑黄油引擎：回火候+叠炙烤；左右★位料理 +4美味并加速 +10%。",
+			"relay": [LT, RT], "relay_boost": 0.18,
+			"desc": "丝滑黄油引擎：回火候+叠炙烤；左右★位+4美味加速+10%，并向左右传导+18%冷却！",
 		},
 		{
 			"id": "croissant_bridge", "name": "可颂酥桥", "arch": B, "rarity": C, "tier": 1, "cost": 4, "shape": S2,
@@ -127,7 +140,8 @@ func _register_base_dishes() -> void:
 			"id": "whirl_whisk", "name": "旋风打蛋器", "arch": B, "rarity": R, "tier": 2, "cost": 6, "shape": S1,
 			"cd": 1.65, "stam_cost": 0.65, "dmg": 11.0, "heat": 1,
 			"stars": [UP, RT, LT], "star_nb_haste": 0.14, "star_self_haste": 0.10,
-			"desc": "极速连打器：1.65s超快冷却，与三向★位双向提速！",
+			"relay": [UP], "relay_boost": 0.22,
+			"desc": "极速连打器：1.65s超快冷却，三向★位双向提速，触发向上传导+22%冷却！",
 		},
 		{
 			"id": "magic_skillet", "name": "魔法铸铁锅", "arch": B, "rarity": E, "tier": 3, "cost": 8, "shape": SL,
@@ -147,7 +161,8 @@ func _register_base_dishes() -> void:
 			"id": "cream_puff", "name": "奶油泡芙", "arch": D, "rarity": C, "tier": 1, "cost": 4, "shape": S1,
 			"cd": 2.2, "stam_cost": 0.0, "stam_gain": 0.95, "dmg": 7.0, "shield": 7.0, "sweet": 1,
 			"stars": [RT, DN], "star_nb_haste": 0.14,
-			"desc": "甜品回能盾牌：0耗火候并恢复 +0.95 火候、+7 护盾，为★位提速。",
+			"relay": [RT], "relay_boost": 0.20,
+			"desc": "甜品回能盾牌：0耗回+0.95火候、+7护盾，★位提速并向右传导+20%冷却！",
 		},
 		{
 			"id": "honey_jar", "name": "百花蜂蜜罐", "arch": D, "rarity": R, "tier": 2, "cost": 5, "shape": S1,
@@ -173,7 +188,8 @@ func _register_base_dishes() -> void:
 			"id": "cinnamon_stick", "name": "肉桂香气棒", "arch": S, "rarity": C, "tier": 1, "cost": 4, "shape": S1,
 			"cd": 2.3, "stam_cost": 0.3, "dmg": 8.0, "spice": 2,
 			"stars": [LT, RT], "star_nb_spice": 1,
-			"desc": "挂2层🌶️辛香灼烧；左右★位料理命中时额外附带 +1 层辛香！",
+			"relay": [RT], "relay_boost": 0.22,
+			"desc": "挂2层🌶️辛香灼烧；左右★位附带+1辛香，触发向右传导+22%冷却！",
 		},
 		{
 			"id": "vanilla_pod", "name": "香草荚精华", "arch": S, "rarity": C, "tier": 1, "cost": 4, "shape": S1,
@@ -191,7 +207,8 @@ func _register_base_dishes() -> void:
 			"id": "matcha_foam", "name": "宇治抹茶奶盖", "arch": S, "rarity": R, "tier": 2, "cost": 6, "shape": S2,
 			"cd": 2.3, "stam_cost": 0.0, "stam_gain": 1.35, "dmg": 12.0, "luck": 2, "stam_over": 9.0,
 			"stars": [Vector2i(-1, 0), Vector2i(2, 0)], "star_nb_haste": 0.18,
-			"desc": "1×2顶级回能茶饮：狂回火候+幸运；火候溢出时额外砸出 +9 美味！",
+			"relay": [Vector2i(2, 0)], "relay_boost": 0.24,
+			"desc": "1×2顶级回能茶饮：狂回火候+溢出+9美味，触发向右传导+24%冷却！",
 		},
 		{
 			"id": "gold_frosting", "name": "金箔糖霜星", "arch": S, "rarity": E, "tier": 3, "cost": 8, "shape": S1,
@@ -253,7 +270,8 @@ func _register_fusion_dishes_and_recipes() -> void:
 			"is_fusion": true, "fusion_a": "mini_stove", "fusion_b": "butter_splitter",
 			"cd": 2.0, "stam_cost": 0.0, "stam_gain": 0.9, "dmg": 16.0, "hits": 2, "heat": 2, "cleanse": 2,
 			"stars": [UP, RT, DN, LT], "star_nb_haste": 0.28, "star_nb_dmg": 6.0,
-			"desc": "【传说融合】0耗回火候+双发黄油火球+2层🔥炙烤；四向★位加速 +28% 且 +6 美味！",
+			"relay": [LT, RT], "relay_boost": 0.26,
+			"desc": "【传说融合】0耗回火候+双发火球+2🔥炙烤；四向★位+28%速，向左右传导+26%冷却！",
 		},
 		{
 			"id": "caramel_mille_feuille", "name": "法式焦糖酥塔", "arch": B, "rarity": L, "tier": 4, "cost": 11, "shape": S2,
@@ -267,7 +285,8 @@ func _register_fusion_dishes_and_recipes() -> void:
 			"is_fusion": true, "fusion_a": "whirl_whisk", "fusion_b": "magic_skillet",
 			"cd": 1.45, "stam_cost": 1.1, "dmg": 24.0, "hits": 2, "heat": 3, "cleanse": 3,
 			"stars": [Vector2i(1, 1), Vector2i(2, 0), Vector2i(0, 2)], "star_nb_haste": 0.22, "star_self_haste": 0.14,
-			"desc": "【传说融合】1.45s超频铁锅双连击，狂叠3层🔥炙烤并全面净化凉掉！",
+			"relay": [Vector2i(2, 0), Vector2i(0, 2)], "relay_boost": 0.24,
+			"desc": "【传说融合】1.45s超频铁锅双连击，狂叠3🔥炙烤并向外端传导+24%冷却！",
 		},
 		{
 			"id": "berry_cloud_sundae", "name": "莓果云朵圣代", "arch": D, "rarity": L, "tier": 4, "cost": 10, "shape": S1,
@@ -295,7 +314,8 @@ func _register_fusion_dishes_and_recipes() -> void:
 			"is_fusion": true, "fusion_a": "cinnamon_stick", "fusion_b": "vanilla_pod",
 			"cd": 1.9, "stam_cost": 0.15, "stam_gain": 0.5, "dmg": 18.0, "spice": 4, "luck": 3,
 			"stars": [UP, RT, DN, LT], "star_nb_spice": 2, "star_nb_haste": 0.15,
-			"desc": "【传说融合】高频叠4层🌶️辛香+3层🍀幸运，四向★位料理全部附魔 +2 辛香！",
+			"relay": [RT, DN], "relay_boost": 0.25,
+			"desc": "【传说融合】叠4🌶️辛香+3🍀幸运，四向★位+2辛香，向右下传导+25%冷却！",
 		},
 		{
 			"id": "inferno_chili_wok", "name": "地狱爆炒辣锅", "arch": S, "rarity": L, "tier": 4, "cost": 11, "shape": S1,
@@ -309,7 +329,8 @@ func _register_fusion_dishes_and_recipes() -> void:
 			"is_fusion": true, "fusion_a": "matcha_foam", "fusion_b": "honey_jar",
 			"cd": 2.0, "stam_cost": 0.0, "stam_gain": 2.1, "dmg": 24.0, "shield": 10.0, "heal": 5.0, "luck": 3, "stam_over": 18.0,
 			"stars": [Vector2i(-1, 0), Vector2i(2, 0), Vector2i(0, -1), Vector2i(1, -1)], "star_nb_haste": 0.24,
-			"desc": "【传说融合】终极火候永动机！火候溢出转化 +18 美味爆伤，周围提速 +24%！",
+			"relay": [Vector2i(-1, 0), Vector2i(2, 0)], "relay_boost": 0.28,
+			"desc": "【传说融合】终极火候永动机！溢出+18美味，向左右传导+28%冷却！",
 		},
 		{
 			"id": "fortune_treasure_boat", "name": "满福招财宝船", "arch": F, "rarity": L, "tier": 4, "cost": 10, "shape": S1,
@@ -371,6 +392,11 @@ func _register_pouches() -> void:
 			"shape": V2Types.ShapeKind.L_3, "cell": V2Types.CellKind.FORTUNE, "rarity": V2Types.Rarity.EPIC,
 			"desc": "扩展 L 形 3 个聚宝格：战后每有1格放了料理额外产出 +1 金币！",
 		},
+		{
+			"id": "pouch_spice", "name": "铁板烤盘", "cost": 5,
+			"shape": V2Types.ShapeKind.BAR_1X2, "cell": V2Types.CellKind.SPICE_GRILL, "rarity": V2Types.Rarity.RARE,
+			"desc": "扩展 2 个猛火铁板格：放在其上的料理每次触发额外给食客叠 +1 层辛香！",
+		},
 	]
 	for d: Dictionary in defs:
 		var p := V2Types.PouchDef.new()
@@ -409,9 +435,9 @@ func _register_chefs() -> void:
 	c2.bonus_gold = 0
 	c2.starter_cell_kind = V2Types.CellKind.SWEET
 	c2.starter_dishes = ["strawberry_mochi", "cream_puff"]
-	c2.passive_desc = "自带2格糖霜托盘；每吸收 22 点护盾即反击 22 美味值并获得 1 层🍀幸运（单次受击最多触发 2 次）！"
+	c2.passive_desc = "自带2格糖霜托盘；每吸收 28 点护盾即反击 16 美味值并获得 1 层🍀幸运（单次受击最多触发 2 次）！"
 	c2.ult_name = "圣霜甜盾"
-	c2.ult_desc = "立刻获得高额甜蜜护盾、恢复 18 口碑与 +4 层幸运，并引爆当前护盾 75% 转化为反击美味！"
+	c2.ult_desc = "立刻获得甜蜜护盾、恢复 10 口碑与 +3 层幸运，并将当前护盾 36% 转化为反击美味！"
 	c2.portrait_path = "res://assets/sprites/chefs/lulu.png"
 	_chefs[c2.id] = c2
 	_chef_order.append(c2.id)
@@ -430,6 +456,21 @@ func _register_chefs() -> void:
 	c3.portrait_path = "res://assets/sprites/chefs/afu.png"
 	_chefs[c3.id] = c3
 	_chef_order.append(c3.id)
+
+	var c4 := V2Types.ChefDef.new()
+	c4.id = "ajiao"
+	c4.display_name = "阿椒"
+	c4.title = "爆炒川湘小当家"
+	c4.archetype_focus = V2Types.Archetype.SPICE
+	c4.bonus_gold = 0
+	c4.starter_cell_kind = V2Types.CellKind.SPICE_GRILL
+	c4.starter_dishes = ["cinnamon_stick", "vanilla_pod"]
+	c4.passive_desc = "自带2格猛火铁板格；食客每有 1 层🌶️辛香，全队暴击伤害倍率 +0.02×（最高 +0.60×）！"
+	c4.ult_name = "红油爆锅"
+	c4.ult_desc = "瞬间引爆食客当前辛香层数，造成 2× 辛香爆发美味（不清空层数）并附赠 +3 层🌶️辛香！"
+	c4.portrait_path = "res://assets/sprites/chefs/ajiao.png"
+	_chefs[c4.id] = c4
+	_chef_order.append(c4.id)
 
 
 func _register_relics() -> void:
@@ -451,6 +492,97 @@ func _register_relics() -> void:
 		r.description = str(item[3])
 		_relics[r.id] = r
 		_relic_order.append(r.id)
+
+
+func _register_garnishes() -> void:
+	var list: Array[Dictionary] = [
+		{
+			"id": "garnish_torch", "name": "焦糖喷枪", "tag": "炙", "cost": 4,
+			"rarity": V2Types.Rarity.RARE, "accent": "bakery",
+			"desc": "不占格附魔：该料理每次触发额外叠 +1 层🔥炙烤并驱散 1 层凉掉。",
+		},
+		{
+			"id": "garnish_goldleaf", "name": "金箔镊子", "tag": "金", "cost": 4,
+			"rarity": V2Types.Rarity.RARE, "accent": "fortune",
+			"desc": "不占格附魔：该料理暴击率 +6%，暴击时有 35% 概率额外掉落 +1 战中金币。",
+		},
+		{
+			"id": "garnish_chili", "name": "特辣干碟", "tag": "辣", "cost": 4,
+			"rarity": V2Types.Rarity.RARE, "accent": "spice",
+			"desc": "不占格附魔：该料理每次触发额外给食客叠 +2 层🌶️辛香灼烧。",
+		},
+		{
+			"id": "garnish_honey", "name": "蜜糖滴管", "tag": "蜜", "cost": 4,
+			"rarity": V2Types.Rarity.RARE, "accent": "dessert",
+			"desc": "不占格附魔：该料理每次触发额外获得 +6 甜蜜护盾与 +1 层🍯甜蜜。",
+		},
+		{
+			"id": "garnish_double", "name": "双倍份贴纸", "tag": "双", "cost": 5,
+			"rarity": V2Types.Rarity.EPIC, "accent": "legend",
+			"desc": "不占格附魔：该料理每次触发额外回 +0.30 火候，且 22% 概率追加一次 65% 威力连击！",
+		},
+		{
+			"id": "garnish_aroma", "name": "扩香石", "tag": "星", "cost": 5,
+			"rarity": V2Types.Rarity.EPIC, "accent": "legend",
+			"desc": "不占格附魔：为该料理随机焊接 1 个新外缘★星标方向（并赋予自身星标加速/增伤）。",
+		},
+		{
+			"id": "garnish_pepper", "name": "黑胡椒磨瓶", "tag": "速", "cost": 4,
+			"rarity": V2Types.Rarity.RARE, "accent": "bakery",
+			"desc": "不占格附魔：该料理基础冷却速度永久 +14% 且基础美味 +4。",
+		},
+	]
+	for d: Dictionary in list:
+		var g := V2Types.GarnishDef.new()
+		g.id = str(d["id"])
+		g.display_name = str(d["name"])
+		g.short_tag = str(d["tag"])
+		g.cost = int(d["cost"])
+		g.rarity = int(d["rarity"])
+		g.accent_key = str(d["accent"])
+		g.description = str(d["desc"])
+		_garnishes[g.id] = g
+		_garnish_order.append(g.id)
+
+
+func _register_course_synergies() -> void:
+	var list: Array[Dictionary] = [
+		{
+			"id": "course_bakery", "name": "焦香烘焙坊", "short": "烘焙4+", "accent": "bakery",
+			"req": "盘面拥有 ≥4 道烘焙料理",
+			"bonus": "战斗中每 4 秒额外恢复 +1.2 火候并叠 +1 层炙烤。",
+		},
+		{
+			"id": "course_dessert", "name": "甜蜜下午茶", "short": "甜品4+", "accent": "dessert",
+			"req": "盘面拥有 ≥4 道甜品料理",
+			"bonus": "开战自带 +12 甜蜜护盾，且护盾存在时全体料理冷却速度 +8%。",
+		},
+		{
+			"id": "course_spice", "name": "滚烫川湘宴", "short": "辛香4+", "accent": "spice",
+			"req": "盘面拥有 ≥4 道辛香料理",
+			"bonus": "辛香灼烧跳伤间隔缩短至 1.1 秒，且全队暴击率 +10%。",
+		},
+		{
+			"id": "course_feast", "name": "满汉全席", "short": "四系齐聚", "accent": "legend",
+			"req": "烘焙 / 甜品 / 辛香 / 招财 4 系各 ≥1 道",
+			"bonus": "所有【传说融合】料理触发时，额外追加 1 发全属性美味彩弹！",
+		},
+		{
+			"id": "course_chef_select", "name": "主厨精选", "short": "精锐大菜", "accent": "fortune",
+			"req": "盘面料理 ≤5 道且总占格 ≥14 格",
+			"bonus": "所有多格大菜（≥2格）暴击率 +20% 且最终美味伤害 +28%！",
+		},
+	]
+	for d: Dictionary in list:
+		var s := V2Types.CourseSynergyDef.new()
+		s.id = str(d["id"])
+		s.display_name = str(d["name"])
+		s.short_label = str(d["short"])
+		s.accent_key = str(d["accent"])
+		s.requirement_desc = str(d["req"])
+		s.bonus_desc = str(d["bonus"])
+		_synergies[s.id] = s
+		_synergy_order.append(s.id)
 
 
 func _register_customers() -> void:
@@ -477,32 +609,32 @@ func _register_customers() -> void:
 		},
 		{
 			"stage": 5, "id": "caramel_bear", "name": "焦糖小熊", "boss": false,
-			"cd": 2.75, "atk": 62.0, "chill": 2, "shield": 145.0,
+			"cd": 2.75, "atk": 70.0, "chill": 2, "shield": 145.0,
 			"skill_id": "", "desc": "食量渐大的大胃小熊，催单节奏更快、盾更厚！",
 		},
 		{
 			"stage": 6, "id": "ember_dragon_boss", "name": "喷火小幼龙", "boss": true,
-			"cd": 2.55, "atk": 82.0, "chill": 3, "shield": 230.0,
+			"cd": 2.55, "atk": 94.0, "chill": 3, "shield": 230.0,
 			"skill_id": "dragon_roar", "desc": "挑食首领：饱食过半触发【龙息咆哮】，清 5 层炙烤、砸出重击并立刻叠 140 蓝盾！",
 		},
 		{
 			"stage": 7, "id": "starlight_unicorn", "name": "星空独角兽", "boss": false,
-			"cd": 2.5, "atk": 96.0, "chill": 3, "shield": 300.0,
+			"cd": 2.5, "atk": 110.0, "chill": 3, "shield": 300.0,
 			"skill_id": "", "desc": "高贵食客：自带厚重星光挑剔盾，推荐融合传说大菜破防！",
 		},
 		{
 			"stage": 8, "id": "sweet_cat_boss", "name": "皇家猫团子·真", "boss": true,
-			"cd": 2.35, "atk": 116.0, "chill": 4, "shield": 400.0,
+			"cd": 2.35, "atk": 132.0, "chill": 4, "shield": 400.0,
 			"skill_id": "royal_chill", "desc": "精英首领：蓝盾存续期间每受击 3 次反弹 1 层凉掉，急需爆发破盾或必杀破局！",
 		},
 		{
 			"stage": 9, "id": "caramel_bear", "name": "美食评审熊", "boss": false,
-			"cd": 2.25, "atk": 134.0, "chill": 4, "shield": 510.0,
+			"cd": 2.25, "atk": 154.0, "chill": 4, "shield": 510.0,
 			"skill_id": "", "desc": "严苛的米其林评审员，全维度检验你的背包构筑！",
 		},
 		{
 			"stage": 10, "id": "cake_dragon_boss", "name": "大胃王蛋糕龙", "boss": true,
-			"cd": 2.05, "atk": 158.0, "chill": 5, "shield": 660.0,
+			"cd": 2.05, "atk": 182.0, "chill": 5, "shield": 660.0,
 			"skill_id": "final_feast", "desc": "终极首领：饱食过半进入【暴食二阶段】提速 18% 并叠 280 盾，但受暴击伤害 +25%！",
 		},
 	]
@@ -601,6 +733,26 @@ func get_relic(id: String) -> V2Types.RelicDef:
 
 func get_all_relic_ids() -> Array[String]:
 	return _relic_order.duplicate()
+
+
+func get_garnish(id: String) -> V2Types.GarnishDef:
+	if _garnishes.has(id):
+		return _garnishes[id] as V2Types.GarnishDef
+	return null
+
+
+func get_all_garnish_ids() -> Array[String]:
+	return _garnish_order.duplicate()
+
+
+func get_course_synergy(id: String) -> V2Types.CourseSynergyDef:
+	if _synergies.has(id):
+		return _synergies[id] as V2Types.CourseSynergyDef
+	return null
+
+
+func get_all_course_synergy_ids() -> Array[String]:
+	return _synergy_order.duplicate()
 
 
 func _register_events() -> void:
